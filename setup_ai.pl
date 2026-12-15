@@ -23,7 +23,7 @@ use Fcntl          qw(:flock O_CREAT O_RDWR);
 use File::Basename qw(dirname basename);
 use File::Path     qw(make_path);
 use File::Spec;
-use File::Temp   qw(tempfile);
+use File::Temp   qw(tempfile tempdir);
 use Getopt::Long qw(GetOptions);
 use IO::Select;
 use JSON::PP    qw(decode_json encode_json);
@@ -37,16 +37,22 @@ modules, YAML::Tiny, and external curl) from optional local-execution
 toolchains (git, cmake, C/C++ compilers, GPU SDKs, and Python 3). Platform
 quirks across Linux, macOS (darwin), BSD, and Windows (MSWin32) are confined
 to $IS_WIN, $CAN_FORK ($Config{d_fork} excludes emulated Win32 ithreads
-pseudo-fork), and $EXE ($Config{_exe} for '.exe' suffix probing).
+pseudo-fork), $EXE ($Config{_exe} for '.exe' suffix probing), and the two
+4-method worker-pool backends (STM::Pool::POSIX via native fork/pipe/IO::Select
+and STM::Pool::Win32Spawn via system(1, ...) re-exec workers and NDJSON spools).
 
 =cut
 
-my $IS_WIN       = ( $^O eq 'MSWin32' )            ? 1 : 0;
-my $CAN_FORK     = ( !$IS_WIN && $Config{d_fork} ) ? 1 : 0;   # Native fork only
-my $EXE          = $Config{_exe} // '';                       # '.exe' on Win32
-my @STAT_KEYS    = qw(size mtime ctime ino);                  # Ledger stat sig
-my @CATALOG_KEYS = qw(type dir default mmproj flags vae clip_l t5xxl tier);
+my $IS_WIN          = ( $^O eq 'MSWin32' )            ? 1 : 0;
+my $CAN_FORK        = ( !$IS_WIN && $Config{d_fork} ) ? 1 : 0;    # Native fork
+my $EXE             = $Config{_exe} // '';                        # '.exe' Win32
+my $SCRIPT_PATH     = File::Spec->rel2abs($0);                    # Stable $0
+my $WIN_MAX_WORKERS = 32;    # Safely below Win32 64-handle waitpid table cap
+my @STAT_KEYS       = qw(size mtime ctime ino);    # Ledger sig
+my @CATALOG_KEYS    = qw(type dir default mmproj flags vae clip_l t5xxl tier);
 my %HF_TREE_CACHE;    # Memoized "$repo\0$rev" -> \@files recursive tree cache
+my $CURL_CFG_DIR;     # Optional per-batch private tempdir for curl -K files
+my $WIN_CONSOLE;      # Cached Win32::Console handle (avoids DESTROY close)
 
 #=============================================================================
 # SUBROUTINE: home_dir
@@ -115,9 +121,10 @@ containing '&', user regexes, and YAML parameters can never be parsed by
 (.EXE, .COM) and explicitly skips .bat/.cmd wrappers that would invoke
 cmd.exe. On POSIX, capture_cmd() pairs pipe() + fork() with indirect-object
 exec { $exe } $exe, @args and redirects STDERR inside the child process only,
-leaving the parent's file descriptors untouched; on non-forking Windows, it
-validates arguments against NUL/CR/LF injection and saves/restores STDERR
-around list-form open '-|'.
+leaving the parent's file descriptors untouched; on non-forking Windows,
+capture_cmd(), run_curl(), and STM::Pool::Win32Spawn validate CRT arguments
+against NUL/CR/LF injection and spawn native PE binaries directly via list-form
+open '-|' or system(1, ...) (spawnvp(P_NOWAIT)) without cmd.exe.
 
 =cut
 
@@ -255,14 +262,15 @@ my $models_opt  = '';
 my ( $skip_build, $skip_python, $skip_models, $resume ) = ( 0, 0, 0, 0 );
 my ( $list_only, $dry_run_size, $verify_only, $fail_fast, $help ) =
   ( 0, 0, 0, 0, 0 );
-my $verify       = 1;
-my $progress     = ansi_ok();
-my $parallel     = 1;
-my $jobs         = detect_jobs();
-my $retries      = 5;
-my $retry_passes = 2;
-my $retry_wait   = 30;
-my $timeout      = 120;
+my $verify              = 1;
+my $progress            = ansi_ok();
+my $parallel            = 1;
+my $jobs                = detect_jobs();
+my $retries             = 5;
+my $retry_passes        = 2;
+my $retry_wait          = 30;
+my $timeout             = 120;
+my $internal_worker_job = '';
 
 #=============================================================================
 # SUBROUTINE: print_help
@@ -316,8 +324,8 @@ Build, Download & Resilience Controls:
   --jobs N            Parallel compiler jobs passed to `cmake --build -j N`
                       (default: detected CPU cores, fallback 4).
   --parallel N        Number of concurrent worker processes for curl downloads
-                      and SHA256 verification on POSIX (default: 1; runs
-                      serially on platforms without native fork).
+                      and SHA256 verification across POSIX and Windows
+                      (default: 1; capped at 32 on Windows).
   --progress          Show live multi-line progress bars (overall + all active
                       parallel workers). Enabled automatically on a TTY.
   --no-progress       Disable live ANSI progress bars (plain log lines only).
@@ -387,28 +395,29 @@ END_HELP
 }
 
 GetOptions(
-    'config=s'       => \$config_file,
-    'dir=s'          => \$base_dir,
-    'models-dir=s'   => \$models_dir,
-    'tiers=s'        => \$tiers_opt,
-    'models=s'       => \$models_opt,
-    'skip-build'     => \$skip_build,
-    'skip-python'    => \$skip_python,
-    'skip-models'    => \$skip_models,
-    'resume'         => \$resume,
-    'list'           => \$list_only,
-    'dry-run-size'   => \$dry_run_size,
-    'verify-only'    => \$verify_only,
-    'verify!'        => \$verify,
-    'progress!'      => \$progress,
-    'parallel=i'     => \$parallel,
-    'jobs=i'         => \$jobs,
-    'retries=i'      => \$retries,
-    'retry-passes=i' => \$retry_passes,
-    'retry-wait=i'   => \$retry_wait,
-    'timeout=i'      => \$timeout,
-    'fail-fast'      => \$fail_fast,
-    'help|h'         => \$help,
+    'config=s'          => \$config_file,
+    'dir=s'             => \$base_dir,
+    'models-dir=s'      => \$models_dir,
+    'tiers=s'           => \$tiers_opt,
+    'models=s'          => \$models_opt,
+    'skip-build'        => \$skip_build,
+    'skip-python'       => \$skip_python,
+    'skip-models'       => \$skip_models,
+    'resume'            => \$resume,
+    'list'              => \$list_only,
+    'dry-run-size'      => \$dry_run_size,
+    'verify-only'       => \$verify_only,
+    'verify!'           => \$verify,
+    'progress!'         => \$progress,
+    'parallel=i'        => \$parallel,
+    'jobs=i'            => \$jobs,
+    'retries=i'         => \$retries,
+    'retry-passes=i'    => \$retry_passes,
+    'retry-wait=i'      => \$retry_wait,
+    'timeout=i'         => \$timeout,
+    'fail-fast'         => \$fail_fast,
+    'internal-worker=s' => \$internal_worker_job,
+    'help|h'            => \$help,
   )
   or do {
     print_help(*STDERR);
@@ -418,6 +427,13 @@ GetOptions(
 if ($help) {
     print_help(*STDOUT);
     exit 0;
+}
+
+# Hidden internal entrypoint for Win32 system(1, $^X, $SCRIPT_PATH, ...).
+# Dispatched before reading ai_config.yaml or acquiring .setup_ai.lock so
+# spawned workers start with minimal latency and zero lock contention.
+if ( length $internal_worker_job ) {
+    exit run_internal_worker($internal_worker_job);
 }
 
 # DEFENSIVE: Clamp concurrency, retry, and timeout parameters so zero/negative
@@ -641,7 +657,8 @@ sub is_hf_url {
 # RETURNS:    List ($cfg_path, '-K', $cfg_path) when HF_TOKEN applies;
 #             (undef, ()) otherwise.
 # THROWS:     Dies if HF_TOKEN contains NUL/CR/LF or tempfile write fails.
-# SIDE FX:    Creates an O_EXCL mode-0600 file in TMPDIR; caller must unlink.
+# SIDE FX:    Creates an O_EXCL mode-0600 file in $CURL_CFG_DIR or TMPDIR;
+#             caller must unlink.
 #=============================================================================
 sub make_hf_curl_cfg {
     my ($url) = @_;
@@ -654,8 +671,11 @@ sub make_hf_curl_cfg {
       if $tok =~ /[\x00\r\n]/;
     $tok =~ s/([\\"])/\\$1/g;
 
-    my ( $fh, $path ) =
-      tempfile( '.hf_curl.XXXXXXXX', TMPDIR => 1, UNLINK => 0 );
+    my @loc =
+        ( defined $CURL_CFG_DIR && !-l $CURL_CFG_DIR && -d $CURL_CFG_DIR )
+      ? ( DIR => $CURL_CFG_DIR )
+      : ( TMPDIR => 1 );
+    my ( $fh, $path ) = tempfile( '.hf_curl.XXXXXXXX', @loc, UNLINK => 0 );
     chmod 0600, $path unless $IS_WIN;
     binmode $fh;
     print $fh qq{header = "Authorization: Bearer $tok"\n} and close $fh
@@ -941,13 +961,31 @@ sub acquire_models_lock {
 # ARGS:       None.
 # RETURNS:    Integer column width (>= 50; defaults to 100 if unknown/< 50).
 # THROWS:     None.
-# SIDE FX:    Reads $ENV{COLUMNS} or invokes 'tput cols' on POSIX.
+# SIDE FX:    Reads $ENV{COLUMNS}, queries Win32::Console on Windows (cached),
+#             or invokes 'tput cols' on POSIX.
 #=============================================================================
 sub term_cols {
-    my $c = $ENV{COLUMNS} || 0;
-    if ( !$c && !$IS_WIN ) {
+    my $c = ( ( $ENV{COLUMNS} // '' ) =~ /^(\d+)$/ ) ? $1 + 0 : 0;
+    if ( !$c && $IS_WIN ) {
+
+        # DEFENSIVE: Cache the Win32::Console wrapper in $WIN_CONSOLE so its
+        # DESTROY method never calls CloseHandle() on STD_OUTPUT_HANDLE.
+        local $@;
+        eval {
+            require Win32::Console;
+            $WIN_CONSOLE ||=
+              Win32::Console->new( Win32::Console::STD_OUTPUT_HANDLE() );
+            my @info = $WIN_CONSOLE->Info();
+            $c =
+                ( @info >= 9 && $info[7] >= $info[5] )
+              ? ( $info[7] - $info[5] + 1 )
+              : ( $info[0] || 0 );
+            1;
+        };
+    }
+    elsif ( !$c && !$IS_WIN ) {
         my $t = capture_cmd( 1, 'tput', 'cols' );
-        $c = $1 if defined $t && $t =~ /(\d+)/;
+        $c = $1 + 0 if defined $t && $t =~ /(\d+)/;
     }
     return ( !$c || $c < 50 ) ? 100 : $c;
 }
@@ -1527,26 +1565,35 @@ sub file_sha256 {
 # SUBROUTINE: run_curl
 # PURPOSE:    Download a single HTTPS URL to $dest via curl (without curl's
 #             internal --retry so Perl owns backoff) while polling WNOHANG for
-#             immediate Ctrl-C termination on Windows/serial runs and orphan
-#             reaping inside POSIX parallel workers.
-# ARGS:       $url         (scalar string)     - Validated HTTPS URL.
-#             $dest        (scalar string)     - Target '.part' file path.
-#             $resume_dl   (boolean)           - Pass '-C -' if $dest has bytes.
-#             $quiet       (boolean)           - Suppress curl stderr/progress.
-#             $parent_pid  (integer, optional) - Worker's original parent PID.
-#             $should_stop (coderef, optional) - Serial stop-signal predicate.
+#             immediate stop/Ctrl-C termination on Windows and POSIX runs and
+#             orphan reaping inside forked POSIX workers.
+# ARGS:       $url         (scalar string)        - Validated HTTPS URL.
+#             $dest        (scalar string)        - Target '.part' file path.
+#             $resume_dl   (boolean)              - Pass '-C -' if bytes exist.
+#             $quiet       (boolean)              - Suppress curl stderr/bar.
+#             $parent_pid  (integer, optional)    - Forked worker's parent PID.
+#             $should_stop (coderef/str, optional)- Stop predicate or path.
+#             $on_spawn    (coderef, optional)    - Callback($pid) on spawn/0.
 # RETURNS:    Raw wait status ($?) from curl (0 on HTTP 2xx/206 success;
-#             130 << 8 when aborted via $should_stop).
-# THROWS:     Calls POSIX::_exit(143) inside worker if $parent_pid changes.
+#             143 << 8 when aborted via $should_stop).
+# THROWS:     Calls POSIX::_exit(143) inside forked worker if ppid changes.
 # SIDE FX:    Writes/appends $dest, spawns/reaps curl, unlinks auth tempfile.
 #=============================================================================
 sub run_curl {
-    my ( $url, $dest, $resume_dl, $quiet, $parent_pid, $should_stop ) = @_;
-    return 1 unless is_https_url($url);
+    my ( $url, $dest, $resume_dl, $quiet, $parent_pid, $should_stop, $on_spawn )
+      = @_;
+    return 1 << 8 unless is_https_url($url);
 
     # Reject '-' so curl never streams binary weights to STDOUT instead of disk
-    return 1 if !defined($dest) || !length($dest) || $dest eq '-' || -l $dest;
-    return 130 << 8 if $should_stop && $should_stop->();
+    return 1 << 8
+      if !defined($dest) || !length($dest) || $dest eq '-' || -l $dest;
+    my $stop_cb =
+      ref($should_stop) eq 'CODE'
+      ? $should_stop
+      : ( defined($should_stop) && length($should_stop) )
+      ? sub { -e $should_stop ? 1 : 0 }
+      : undef;
+    return 143 << 8 if $stop_cb && $stop_cb->();
     my $curl_exe = has_tool('curl') or return 127 << 8;
 
     my @mode =
@@ -1571,7 +1618,7 @@ sub run_curl {
         $cpid = fork();
         if ( !defined $cpid ) {
             unlink $cfg_path if defined $cfg_path;
-            return -1;
+            return 127 << 8;
         }
         if ( $cpid == 0 ) {
             exec( { $cmd[0] } @cmd ) or _exit(127);
@@ -1579,14 +1626,19 @@ sub run_curl {
     }
     elsif ($IS_WIN) {
 
-        # DEFENSIVE: Spawn curl.exe asynchronously via Win32 P_NOWAIT (mode 1)
-        # and poll WNOHANG below. Synchronous system() blocks inside C
-        # win32_msgwait(INFINITE) without dispatching Perl %SIG handlers and
-        # emits a spurious 'Can't spawn' warning on STATUS_CONTROL_C_EXIT.
+        # DEFENSIVE: Validate CRT argv against NUL/CR/LF bytes and spawn
+        # curl.exe asynchronously via Win32 spawnvp(P_NOWAIT) (system mode 1)
+        # without cmd.exe. Never combine indirect-object syntax with mode 1.
+        for my $a (@cmd) {
+            if ( !defined($a) || $a =~ /[\x00\r\n]/ ) {
+                unlink $cfg_path if defined $cfg_path;
+                return 1 << 8;
+            }
+        }
         $cpid = system( 1, @cmd );
         if ( !defined($cpid) || $cpid <= 0 ) {
             unlink $cfg_path if defined $cfg_path;
-            return -1;
+            return 127 << 8;
         }
     }
     else {
@@ -1595,40 +1647,56 @@ sub run_curl {
         return $rc;
     }
 
+    $on_spawn->($cpid) if $on_spawn;
+
     while (1) {
         my $res = waitpid( $cpid, WNOHANG );
         if ( $res == $cpid ) {
             my $rc = $?;
+            $on_spawn->(0)   if $on_spawn;
             unlink $cfg_path if defined $cfg_path;
             return $rc;
         }
         if ( $res < 0 ) {
+            $on_spawn->(0)   if $on_spawn;
             unlink $cfg_path if defined $cfg_path;
-            return -1;
+            return 1 << 8;
         }
         if ( $parent_pid && $CAN_FORK && getppid() != $parent_pid ) {
             kill 'TERM', $cpid;
             sleep 0.25;
             kill 'KILL', $cpid if waitpid( $cpid, WNOHANG ) == 0;
+            $on_spawn->(0)   if $on_spawn;
             unlink $cfg_path if defined $cfg_path;
             _exit(143);
         }
-        if ( $should_stop && $should_stop->() ) {
-            kill 'TERM', $cpid;    # Sends CTRL_BREAK_EVENT to pgrp on MSWin32
-            my $reaped = 0;
-            for ( 1 .. 5 ) {
-                if ( waitpid( $cpid, WNOHANG ) != 0 ) {
-                    $reaped = 1;
-                    last;
-                }
-                sleep 0.05;
-            }
-            if ( !$reaped ) {
-                kill 'KILL', $cpid;    # TerminateProcess() on MSWin32
+        if ( $stop_cb && $stop_cb->() ) {
+            if ($IS_WIN) {
+
+                # DEFENSIVE: Use TerminateProcess() (SIGKILL) directly on
+                # MSWin32 rather than SIGTERM, which broadcasts
+                # CTRL_BREAK_EVENT across the shared console group.
+                kill 'KILL', $cpid;
                 waitpid( $cpid, 0 );
             }
+            else {
+                kill 'TERM', $cpid;
+                my $reaped = 0;
+                for ( 1 .. 5 ) {
+                    if ( waitpid( $cpid, WNOHANG ) != 0 ) {
+                        $reaped = 1;
+                        last;
+                    }
+                    sleep 0.05;
+                }
+                if ( !$reaped ) {
+                    kill 'KILL', $cpid;
+                    waitpid( $cpid, 0 );
+                }
+            }
+            $on_spawn->(0)   if $on_spawn;
             unlink $cfg_path if defined $cfg_path;
-            return 130 << 8;
+            return 143 << 8;
         }
         sleep 0.1;
     }
@@ -1653,20 +1721,29 @@ fresh stat+SHA256 tuple.
 # PURPOSE:    Execute fast-skip ledger check, 2-round resumable .part staging,
 #             exact size + SHA256 verification, and atomic promotion for one
 #             download queue item.
-# ARGS:       $item         (hashref)           - { url, dest, sha256, size }.
-#             $emit         (coderef, optional) - Worker NDJSON emitter.
-#             $parent_pid   (integer, optional) - Supervisor PID for watch.
-#             $verified_ref (hashref, optional) - Loaded .verified_hashes.json.
-#             $should_stop  (coderef, optional) - Serial stop-signal predicate.
+# ARGS:       $item          (hashref)              - { url, dest, sha256, size }.
+#             $emit          (coderef, optional)    - Worker NDJSON emitter.
+#             $parent_pid    (integer, optional)    - Supervisor PID for watch.
+#             $verified_ref  (hashref, optional)    - Loaded .verified_hashes.json.
+#             $should_stop   (coderef/str, optional)- Stop predicate or path.
+#             $on_curl_spawn (coderef, optional)    - Callback($pid) on curl.
 # RETURNS:    0 on verified success/skip; non-zero exit code (1..255) on fail
-#             (130/143 when interrupted cleanly via $should_stop).
+#             (130/143 when interrupted cleanly via $should_stop or signal).
 # THROWS:     Calls POSIX::_exit(143) in forked worker if supervisor vanishes.
 # SIDE FX:    Creates/deletes <dest>.part, atomically writes <dest>, emits IPC
 #             events (parallel) or mutates %$verified_ref in place (serial).
 #=============================================================================
 sub download_and_verify {
-    my ( $item, $emit, $parent_pid, $verified_ref, $should_stop ) = @_;
-    return 130 if $should_stop && $should_stop->();
+    my ( $item, $emit, $parent_pid, $verified_ref, $should_stop,
+        $on_curl_spawn )
+      = @_;
+    my $stop_cb =
+      ref($should_stop) eq 'CODE'
+      ? $should_stop
+      : ( defined($should_stop) && length($should_stop) )
+      ? sub { -e $should_stop ? 1 : 0 }
+      : undef;
+    return 143 if $stop_cb && $stop_cb->();
     my ( $url, $dest, $expected, $size ) = @{$item}{qw(url dest sha256 size)};
     my $part  = "$dest.part";
     my $name  = sanitize_print( basename($dest) );
@@ -1678,6 +1755,10 @@ sub download_and_verify {
         my ($ev) = @_;
         $emit->( encode_json($ev) ) if $emit;
     };
+    $on_curl_spawn ||= sub {
+        $emit_ev->( { op => 'CURL_PID', pid => ( $_[0] || 0 ) + 0 } );
+      }
+      if $emit && $IS_WIN;
     my $say_phase = sub { $emit_ev->( { op => 'PHASE', phase => $_[0] } ); };
     my $say_warn  = sub {
         my $m = sanitize_print( $_[0] );
@@ -1732,15 +1813,15 @@ sub download_and_verify {
             return $skip_ok->('cached-sha256') if $ledger_ok;
             my $cur_sha =
               ( !defined($size) || $local_sz == $size )
-              ? file_sha256( $dest, $should_stop )
+              ? file_sha256( $dest, $stop_cb )
               : '';
-            return 130                      if $should_stop && $should_stop->();
+            return 143                      if $stop_cb && $stop_cb->();
             return $skip_ok->( 'valid', 1 ) if $cur_sha eq lc($expected);
         }
         else {
             my $remote_sz =
-              defined($size) ? $size : remote_url_size( $url, $should_stop );
-            return 130 if $should_stop && $should_stop->();
+              defined($size) ? $size : remote_url_size( $url, $stop_cb );
+            return 143 if $stop_cb && $stop_cb->();
             return $skip_ok->('size-match')
               if defined($remote_sz) && $local_sz == $remote_sz;
         }
@@ -1765,7 +1846,7 @@ sub download_and_verify {
 
     # Phase 2: Two-round staging to .part (Round 1: resume; Round 2: clean)
     for my $round ( 1 .. 2 ) {
-        return 130 if $should_stop && $should_stop->();
+        return 143 if $stop_cb && $stop_cb->();
         my $part_sz = file_size($part);
         if ( $round > 1 && defined $part_sz ) {
             unlink $part;
@@ -1782,7 +1863,7 @@ sub download_and_verify {
         my $use_resume = ( $round == 1 ) ? 1 : 0;
         for my $attempt ( 1 .. $retries ) {
             _exit(143) if $parent_pid && $CAN_FORK && getppid() != $parent_pid;
-            return 130 if $should_stop && $should_stop->();
+            return 143 if $stop_cb && $stop_cb->();
 
             my $cur_sz = file_size($part);
             if ( defined($cur_sz) && defined($size) ) {
@@ -1806,11 +1887,11 @@ sub download_and_verify {
               unless $quiet;
 
             $rc = run_curl( $url, $part, $use_resume, $quiet, $parent_pid,
-                $should_stop );
+                $stop_cb, $on_curl_spawn );
 
             # DEFENSIVE: Abort before range-error .part deletion or backoff
-            # sleep if Ctrl-C/SIGTERM arrived on Windows or POSIX serial mode.
-            return 130 if $should_stop && $should_stop->();
+            # sleep if stop sentinel or Ctrl-C/SIGTERM arrived.
+            return 143 if $stop_cb && $stop_cb->();
             if ( !$IS_WIN ) {
                 my $sig = $rc & 127;
                 return 128 + $sig if $sig == 2 || $sig == 15 || $sig == 1;
@@ -1830,7 +1911,7 @@ sub download_and_verify {
                 $say_warn->(
 "[RETRY $attempt/$retries] $name (curl exit $code); waiting ${delay}s..."
                 );
-                return 130 if interruptible_sleep( $delay, $should_stop );
+                return 143 if interruptible_sleep( $delay, $stop_cb );
             }
         }
         return ( ( $rc >> 8 ) || 1 ) if $rc != 0;
@@ -1864,11 +1945,11 @@ sub download_and_verify {
 
         if ( $verify && $expected ) {
             $say_phase->('VERIFY');
-            my $actual = file_sha256( $part, $should_stop );
+            my $actual = file_sha256( $part, $stop_cb );
 
             # DEFENSIVE: Never treat an interrupted hash read as a mismatch
             # that unlinks a freshly downloaded multi-gigabyte .part file.
-            return 130 if $should_stop && $should_stop->();
+            return 143 if $stop_cb && $stop_cb->();
             if ( $actual ne lc($expected) ) {
                 my $c = $mismatch->(
                     "[SHA256 MISMATCH] $name (got $actual, expected $expected)",
@@ -1892,38 +1973,802 @@ sub download_and_verify {
     return 1;
 }
 
+#=============================================================================
+# SUBROUTINE: cur_dl_bytes
+# PURPOSE:    Return the current on-disk byte count of an active or completed
+#             download target (<dest>.part while staging, else <dest>).
+# ARGS:       $dest (scalar string) - Final destination file path.
+# RETURNS:    Non-negative integer byte count (0 if neither file exists).
+# THROWS:     None.
+# SIDE FX:    Probes <dest>.part and <dest> via file_size().
+#=============================================================================
+sub cur_dl_bytes {
+    return file_size("$_[0].part") // file_size( $_[0] ) // 0;
+}
+
+#=============================================================================
+# SUBROUTINE: run_internal_worker
+# PURPOSE:    Execute a single isolated download/verify job spawned via
+#             STM::Pool::Win32Spawn ('--internal-worker <job.json>'), streaming
+#             NDJSON status frames to its per-job event spool file.
+# ARGS:       $job_path (scalar string) - Path to JSON job specification file.
+# RETURNS:    Process exit code (0 on success/skip, 143 on stop sentinel or
+#             console interrupt, 2 on malformed job spec, or curl/verify code).
+# THROWS:     None (captures warnings into NDJSON WARN events).
+# SIDE FX:    Reads $job_path, appends to ev_path, writes <dest>.part/<dest>.
+#=============================================================================
+sub run_internal_worker {
+    my ($job_path) = @_;
+    return 2
+      if !defined($job_path)
+      || !length($job_path)
+      || -l $job_path
+      || !-f $job_path;
+
+    open my $jfh, '<:raw', $job_path or return 2;
+    local $/;
+    my $raw = <$jfh>;
+    close $jfh;
+    return 2 unless defined $raw && length $raw;
+
+    local $@;
+    my $job;
+    my $ok = eval { $job = decode_json($raw); 1 };
+    return 2 unless $ok && ref($job) eq 'HASH';
+
+    my $item      = $job->{item};
+    my $ev_path   = $job->{ev_path};
+    my $stop_path = $job->{stop_path};
+    return 2
+      unless ref($item) eq 'HASH'
+      && is_https_url( $item->{url} )
+      && defined( $item->{dest} )
+      && length( $item->{dest} )
+      && defined($ev_path)
+      && length($ev_path)
+      && !-l $ev_path;
+
+    open my $ev_fh, '>>:raw', $ev_path or return 2;
+    select( ( select($ev_fh), $| = 1 )[0] );    # Autoflush NDJSON frames
+
+    # Save and restore file-scoped runtime knobs so in-process test calls stay
+    # side-effect-free while re-exec workers apply supervisor settings.
+    my ( $sv_verify, $sv_retries, $sv_timeout, $sv_cfg_dir ) =
+      ( $verify, $retries, $timeout, $CURL_CFG_DIR );
+    $verify = $job->{verify} ? 1 : 0;
+    $retries =
+      (      defined $job->{retries}
+          && $job->{retries} =~ /^\d+$/
+          && $job->{retries} >= 1 )
+      ? $job->{retries} + 0
+      : 1;
+    $timeout =
+      (      defined $job->{timeout}
+          && $job->{timeout} =~ /^\d+$/
+          && $job->{timeout} >= 10 )
+      ? $job->{timeout} + 0
+      : 10;
+    $CURL_CFG_DIR =
+      (      defined $job->{tmp_dir}
+          && length $job->{tmp_dir}
+          && !-l $job->{tmp_dir}
+          && -d $job->{tmp_dir} )
+      ? $job->{tmp_dir}
+      : undef;
+
+    my %ledger;
+    if ( ref( $job->{verified_entry} ) eq 'HASH' ) {
+        $ledger{ $item->{dest} } = $job->{verified_entry};
+    }
+
+    # DEFENSIVE: Trap console Ctrl-C / SIGBREAK into a lexical flag so
+    # run_curl() always unlinks its temporary HF_TOKEN -K file and leaves
+    # partial .part files intact before the worker flushes $ev_fh and exits.
+    my $worker_stop = 0;
+    my @w_sigs      = grep { exists $SIG{$_} } qw(INT TERM HUP BREAK);
+    my $w_flag      = sub { local ( $!, $? ); $worker_stop = 1; };
+    local @SIG{@w_sigs} = ($w_flag) x scalar(@w_sigs) if @w_sigs;
+
+    my $should_stop = sub {
+        return 1 if $worker_stop;
+        return 1
+          if defined($stop_path) && length($stop_path) && -e $stop_path;
+        return 0;
+    };
+
+    my $emit          = sub { print $ev_fh "$_[0]\n"; };
+    my $on_curl_spawn = sub {
+        $emit->(
+            encode_json( { op => 'CURL_PID', pid => ( $_[0] || 0 ) + 0 } ) );
+    };
+
+    # Route unexpected worker warnings over IPC so supervisor ANSI line counts
+    # are never desynchronized by raw writes to inherited STDERR.
+    local $SIG{__WARN__} = sub {
+        my $m = sanitize_print( $_[0] // '' );
+        $emit->( encode_json( { op => 'WARN', msg => $m } ) ) if length $m;
+    };
+
+    make_path( dirname( $item->{dest} ) );
+    my $rc = download_and_verify( $item, $emit, undef, \%ledger, $should_stop,
+        $on_curl_spawn );
+    close $ev_fh;
+
+    ( $verify, $retries, $timeout, $CURL_CFG_DIR ) =
+      ( $sv_verify, $sv_retries, $sv_timeout, $sv_cfg_dir );
+    return 143 if $should_stop->() && ( $rc == 130 || $rc == 143 );
+    return $rc;
+}
+
 =for concurrency
-download_batch() coordinates up to $max_workers forked POSIX download workers
-(falling back cleanly to serial execution on MSWin32 even when --parallel > 1).
-Six invariants keep both parallel and serial execution race- and signal-safe:
-(1) destination paths are deduplicated up front so workers never contend on the
-same .part file; (2) each POSIX worker streams newline-delimited JSON events
-over a dedicated pipe, and VERIFIED records are accepted only when $ev->{dest}
-matches that worker's assigned $w->{item}{dest}; (3) BOTH child and parent call
-POSIX::setpgid() so kill('TERM', -$pid, $pid) reliably reaches both the worker
-and its grandchild curl process regardless of scheduler ordering after fork();
-(4) forked children close $models_lock_fh and sibling pipes so lock/EOF
-lifetimes stay owned exclusively by the supervisor; (5) SIGWINCH and
-INT/TERM/HUP/BREAK handlers touch only lexical flags while localizing ($!, $?),
-deferring all process teardown and .verified_hashes.json atomic flushes to the
-main loop; and (6) in serial/MSWin32 mode, $should_stop propagates into P_NOWAIT
-WNOHANG curl polling, 0.1s-sliced backoff sleeps, and 1 MiB chunked SHA256
-reads so Ctrl-C terminates curl.exe immediately without retrying or unlinking
-partial .part files.
+download_batch() is 100% OS-agnostic and drives parallel worker pools across
+both POSIX and Windows through a lightweight 4-method core-Perl Strategy
+contract (spawn, poll_events, reap, stop_all):
+
+  * STM::Pool::POSIX wraps native fork(), dual child/parent POSIX::setpgid(),
+    per-worker pipe(), and IO::Select multiplexing.
+  * STM::Pool::Win32Spawn spawns true OS worker processes without cmd.exe via
+    system(1, $^X, $SCRIPT_PATH, '--internal-worker', $job_json), exchanges
+    append-only NDJSON status frames through per-job spool files in a private
+    per-batch temp directory (triggering zero Windows Firewall prompts and zero
+    lockfile/YAML contention), and coordinates shutdown via a shared stop
+    sentinel file backed up by CURL_PID TerminateProcess() escalation.
+
+Seven shared invariants keep parallel and serial execution race- and
+signal-safe across all operating systems: (1) destination paths are
+deduplicated up front so workers never contend on the same .part file; (2)
+only the supervisor validates VERIFIED frames ($ev->{dest} eq $w->{item}{dest},
+64-hex SHA256, integer @STAT_KEYS) and atomically writes .verified_hashes.json;
+(3) POSIX workers use dual setpgid() and close $models_lock_fh + sibling pipes,
+while Win32 workers exit before acquire_models_lock() and clamp concurrency to
+32 (safely below Win32's 64-handle waitpid table limit); (4) Win32 spool read
+handles are always closed before unlinking to prevent EACCES sharing errors;
+(5) CURL_PID is cleared immediately when curl exits so Windows PID reuse can
+never target an unrelated process during shutdown; (6) SIGWINCH and
+INT/TERM/HUP/BREAK handlers touch only lexical flags while localizing ($!, $?);
+and (7) HF_TOKEN curl -K files live inside private mode-0600 files/directories
+and are unlinked on completion, error, and Ctrl-C.
 
 =cut
 
+{
+
+    package STM::Pool::POSIX;
+    use File::Basename qw(dirname);
+    use File::Path     qw(make_path);
+    use IO::Select;
+    use POSIX       qw(:sys_wait_h _exit);
+    use Time::HiRes qw(time sleep);
+
+    #=========================================================================
+    # METHOD:  STM::Pool::POSIX::new
+    # PURPOSE: Construct a POSIX fork + pipe + IO::Select worker pool backend.
+    # ARGS:    $class (string)  - Package name.
+    #          $opts  (hashref) - { trap_sigs => \@sigs, lock_fh => $fh }.
+    # RETURNS: Blessed STM::Pool::POSIX instance.
+    # THROWS:  None.
+    # SIDE FX: Allocates an IO::Select set.
+    #=========================================================================
+    sub new {
+        my ( $class, $opts ) = @_;
+        $opts ||= {};
+        return bless {
+            sel        => IO::Select->new(),
+            pipe_owner => {},
+            parent_pid => $$,
+            trap_sigs  => $opts->{trap_sigs} || [],
+            lock_fh    => $opts->{lock_fh},
+        }, $class;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::POSIX::spawn
+    # PURPOSE: Fork an isolated process-group download worker connected via an
+    #          unbuffered NDJSON pipe.
+    # ARGS:    $self       (STM::Pool::POSIX) - Pool backend instance.
+    #          $slot       (integer)          - 1-based worker display slot.
+    #          $item       (hashref)          - Download queue item.
+    #          $ledger_ref (hashref)          - Verified hashes snapshot.
+    # RETURNS: Worker descriptor hashref.
+    # THROWS:  Dies if pipe() or fork() fails.
+    # SIDE FX: Forks child process, creates pipe, registers fd in IO::Select.
+    #=========================================================================
+    sub spawn {
+        my ( $self, $slot, $item, $ledger_ref ) = @_;
+        make_path( dirname( $item->{dest} ) );
+
+        pipe( my $rfh, my $wfh ) or die "ERROR: pipe() failed: $!\n";
+        my $pid = fork();
+        if ( !defined $pid ) {
+            close $rfh;
+            close $wfh;
+            die "ERROR: fork() failed: $!\n";
+        }
+
+        if ( $pid == 0 ) {
+
+            # DEFENSIVE: Place worker into its own process group in BOTH child
+            # and parent to close the fork-to-kill scheduling race, trap stop
+            # signals into a lexical flag so HF_TOKEN -K tempfiles are always
+            # unlinked before _exit, and close inherited lock/sibling handles.
+            eval { POSIX::setpgid( 0, 0 ) };
+            my $child_stop = 0;
+            my @sigs       = @{ $self->{trap_sigs} };
+            if (@sigs) {
+                my $cflag = sub { local ( $!, $? ); $child_stop = 1; };
+                @SIG{@sigs} = ($cflag) x scalar(@sigs);
+            }
+            $SIG{PIPE} = 'IGNORE' if exists $SIG{PIPE};
+            close $rfh;
+            close $self->{lock_fh} if $self->{lock_fh};
+            for my $h ( $self->{sel}->handles() ) {
+                close $h;
+            }
+            select( ( select($wfh), $| = 1 )[0] );    # Unbuffered IPC pipe
+            my $rc =
+              main::download_and_verify( $item, sub { print $wfh "$_[0]\n"; },
+                $self->{parent_pid}, $ledger_ref, sub { $child_stop } );
+            close $wfh;
+            _exit($rc);
+        }
+
+        eval { POSIX::setpgid( $pid, $pid ) };    # Dual parent setpgid
+        close $wfh;
+        my $w = {
+            pid      => $pid,
+            slot     => $slot,
+            item     => $item,
+            pipe     => $rfh,
+            pipe_eof => 0,
+            buf      => '',
+            phase    => 'INIT',
+            skipped  => '',
+            samples  => [ [ time(), main::cur_dl_bytes( $item->{dest} ) ] ],
+        };
+        my $fn = fileno($rfh);
+        $self->{pipe_owner}{$fn} = $w if defined $fn;
+        $self->{sel}->add($rfh);
+        return $w;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::POSIX::_drain_worker
+    # PURPOSE: Read available NDJSON frames from one worker pipe (bounded on
+    #          live ticks or through EOF when reaping).
+    # ARGS:    $self    (STM::Pool::POSIX) - Pool backend instance.
+    #          $w       (hashref)          - Worker descriptor.
+    #          $all     (boolean)          - Drain until EOF/would-block.
+    #          $out_ref (arrayref)         - Receives [$w, $json_line] pairs.
+    # RETURNS: Void.
+    # THROWS:  None.
+    # SIDE FX: Mutates $w->{buf}/$w->{pipe_eof} and IO::Select membership.
+    #=========================================================================
+    sub _drain_worker {
+        my ( $self, $w, $all, $out_ref ) = @_;
+        return if !$w || $w->{pipe_eof} || !$w->{pipe};
+        my $single = IO::Select->new( $w->{pipe} );
+        while ( $single->can_read(0) ) {
+            my $n = sysread( $w->{pipe}, my $chunk, 4096 );
+            if ( !defined $n ) {
+                last if $!{EINTR} || $!{EAGAIN} || $!{EWOULDBLOCK};
+            }
+            if ( !defined $n || $n == 0 ) {
+                my $fn = fileno( $w->{pipe} );
+                delete $self->{pipe_owner}{$fn} if defined $fn;
+                $self->{sel}->remove( $w->{pipe} );
+                $w->{pipe_eof} = 1;
+                last;
+            }
+            $w->{buf} .= $chunk;
+            while ( $w->{buf} =~ s/^([^\n]*)\n// ) {
+                push @$out_ref, [ $w, $1 ];
+            }
+            last unless $all;
+        }
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::POSIX::_close_worker
+    # PURPOSE: Drain final pipe bytes into $w->{final_events} and close the
+    #          supervisor's read descriptor for a finished worker.
+    # ARGS:    $self (STM::Pool::POSIX) - Pool backend instance.
+    #          $w    (hashref)          - Worker descriptor.
+    # RETURNS: Void.
+    # THROWS:  None.
+    # SIDE FX: Closes $w->{pipe} and removes it from IO::Select.
+    #=========================================================================
+    sub _close_worker {
+        my ( $self, $w ) = @_;
+        return unless $w;
+        my @tail;
+        $self->_drain_worker( $w, 1, \@tail );
+        push @{ $w->{final_events} }, map { $_->[1] } @tail if @tail;
+        if ( my $p = delete $w->{pipe} ) {
+            my $fn = fileno($p);
+            delete $self->{pipe_owner}{$fn} if defined $fn;
+            $self->{sel}->remove($p) unless $w->{pipe_eof};
+            close $p;
+        }
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::POSIX::poll_events
+    # PURPOSE: Multiplex active worker pipes via IO::Select and return any
+    #          newly arrived NDJSON event lines.
+    # ARGS:    $self        (STM::Pool::POSIX) - Pool backend instance.
+    #          $active_ref  (hashref)          - Active pid -> $w map.
+    #          $timeout_sec (number, optional) - Select wait timeout in secs.
+    # RETURNS: List of [$w, $json_line] arrayrefs.
+    # THROWS:  None.
+    # SIDE FX: Blocks up to $timeout_sec (or 0.05s when pipes already at EOF).
+    #=========================================================================
+    sub poll_events {
+        my ( $self, $active_ref, $timeout_sec ) = @_;
+        my $wait = defined($timeout_sec) ? $timeout_sec : 0.15;
+        my @events;
+        if ( $self->{sel}->count() > 0 ) {
+            for my $fh ( $self->{sel}->can_read($wait) ) {
+                my $fn = fileno($fh);
+                my $w  = defined($fn) ? $self->{pipe_owner}{$fn} : undef;
+                $self->_drain_worker( $w, 0, \@events ) if $w;
+            }
+        }
+        elsif ( %$active_ref && $wait > 0 ) {
+            sleep( $wait < 0.05 ? $wait : 0.05 );
+        }
+        return @events;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::POSIX::reap
+    # PURPOSE: Non-blockingly reap exited child processes, drain final IPC
+    #          frames, and return [$w, $raw_wait_status] tuples.
+    # ARGS:    $self       (STM::Pool::POSIX) - Pool backend instance.
+    #          $active_ref (hashref)          - Mutated active pid -> $w map.
+    # RETURNS: List of [$w, $status] arrayrefs for exited workers.
+    # THROWS:  None.
+    # SIDE FX: Calls waitpid(-1, WNOHANG), closes pipes, deletes %$active_ref.
+    #=========================================================================
+    sub reap {
+        my ( $self, $active_ref ) = @_;
+        my @reaped;
+        while ( ( my $pid = waitpid( -1, WNOHANG ) ) > 0 ) {
+            my $status = $?;
+            my $w      = delete $active_ref->{$pid} or next;
+            $self->_close_worker($w);
+            push @reaped, [ $w, $status ];
+        }
+        return @reaped;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::POSIX::stop_all
+    # PURPOSE: Terminate all active worker process groups (-$pid) gracefully
+    #          with SIGTERM, escalating to SIGKILL after 1.5s if needed.
+    # ARGS:    $self       (STM::Pool::POSIX) - Pool backend instance.
+    #          $active_ref (hashref)          - Mutated active pid -> $w map.
+    # RETURNS: List of [$w, $status] arrayrefs reaped during shutdown.
+    # THROWS:  None.
+    # SIDE FX: Signals process groups, reaps children, closes pipes.
+    #=========================================================================
+    sub stop_all {
+        my ( $self, $active_ref ) = @_;
+        return () unless $active_ref && %$active_ref;
+        for my $pid ( keys %$active_ref ) {
+            kill 'TERM', -$pid, $pid;    # -$pid signals worker + curl pgrp
+        }
+        my @reaped;
+        my $deadline = time() + 1.5;
+        while ( %$active_ref && time() < $deadline ) {
+            for my $pid ( keys %$active_ref ) {
+                if ( waitpid( $pid, WNOHANG ) != 0 ) {
+                    my $st = $?;
+                    my $w  = delete $active_ref->{$pid};
+                    $self->_close_worker($w);
+                    push @reaped, [ $w, $st ];
+                }
+            }
+            sleep 0.05 if %$active_ref;
+        }
+        for my $pid ( keys %$active_ref ) {
+            kill 'KILL', -$pid, $pid;
+            waitpid( $pid, 0 );
+            my $st = $?;
+            my $w  = delete $active_ref->{$pid};
+            $self->_close_worker($w);
+            push @reaped, [ $w, $st ];
+        }
+        return @reaped;
+    }
+}
+
+{
+
+    package STM::Pool::Win32Spawn;
+    use File::Basename qw(dirname);
+    use File::Path     qw(make_path);
+    use File::Spec;
+    use File::Temp  qw(tempdir);
+    use JSON::PP    qw(decode_json encode_json);
+    use POSIX       qw(:sys_wait_h);
+    use Time::HiRes qw(time sleep);
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::new
+    # PURPOSE: Construct a core-Perl Windows worker pool backed by
+    #          system(1, $^X, $SCRIPT_PATH, '--internal-worker', ...) and
+    #          per-worker append-only NDJSON spool files.
+    # ARGS:    $class (string)            - Package name.
+    #          $opts  (hashref, optional) - Pool options ({ lock_fh => ... }).
+    # RETURNS: Blessed STM::Pool::Win32Spawn instance.
+    # THROWS:  Dies if private batch temp directory cannot be created.
+    # SIDE FX: Creates a private per-batch directory in TMPDIR.
+    #=========================================================================
+    sub new {
+        my ( $class, $opts ) = @_;
+        $opts ||= {};
+        my $tmp_dir =
+          tempdir( '.stm_pool.XXXXXXXX', TMPDIR => 1, CLEANUP => 0 );
+        chmod 0700, $tmp_dir unless $IS_WIN;
+        return bless {
+            tmp_dir   => $tmp_dir,
+            stop_path => File::Spec->catfile( $tmp_dir, 'stop.sentinel' ),
+            seq       => 0,
+            owner_pid => $$,
+            lock_fh   => $opts->{lock_fh},
+        }, $class;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::spawn
+    # PURPOSE: Write a per-job JSON spec, pre-open its NDJSON event spool, and
+    #          spawn an asynchronous '--internal-worker' Perl process.
+    # ARGS:    $self       (STM::Pool::Win32Spawn) - Pool backend instance.
+    #          $slot       (integer)               - 1-based worker slot.
+    #          $item       (hashref)               - Download queue item.
+    #          $ledger_ref (hashref)               - Verified hashes snapshot.
+    # RETURNS: Worker descriptor hashref.
+    # THROWS:  Dies if job/spool file creation or worker process spawn fails.
+    # SIDE FX: Creates job_*.json + ev_*.ndjson and spawns OS worker process.
+    #=========================================================================
+    sub spawn {
+        my ( $self, $slot, $item, $ledger_ref ) = @_;
+        make_path( dirname( $item->{dest} ) );
+
+        my $seq = ++$self->{seq};
+        my $job_path =
+          File::Spec->catfile( $self->{tmp_dir}, "job_S${slot}_${seq}.json" );
+        my $ev_path =
+          File::Spec->catfile( $self->{tmp_dir}, "ev_S${slot}_${seq}.ndjson" );
+
+        # Include only this target's existing ledger record to keep IPC O(1)
+        my $ver_rec =
+          ( $ledger_ref && ref( $ledger_ref->{ $item->{dest} } ) eq 'HASH' )
+          ? $ledger_ref->{ $item->{dest} }
+          : undef;
+        my $payload = encode_json(
+            {
+                item           => $item,
+                verified_entry => $ver_rec,
+                verify         => $verify ? 1 : 0,
+                retries        => $retries + 0,
+                timeout        => $timeout + 0,
+                ev_path        => $ev_path,
+                stop_path      => $self->{stop_path},
+                tmp_dir        => $self->{tmp_dir},
+            }
+        );
+
+        open my $jfh, '>:raw', $job_path
+          or die "ERROR: Cannot write worker job '$job_path': $!\n";
+        chmod 0600, $job_path unless $IS_WIN;
+        my $ok_w   = print $jfh $payload;
+        my $closed = close $jfh;
+        if ( !$ok_w || !$closed ) {
+            unlink $job_path;
+            die "ERROR: Failed writing worker job '$job_path': $!\n";
+        }
+
+        # Pre-create empty spool and open read handle before spawning worker
+        {
+            open my $efh, '>:raw', $ev_path or do {
+                unlink $job_path;
+                die "ERROR: Cannot create worker spool '$ev_path': $!\n";
+            };
+            close $efh;
+        }
+        chmod 0600, $ev_path unless $IS_WIN;
+        open my $rfh, '<:raw', $ev_path or do {
+            unlink $job_path, $ev_path;
+            die "ERROR: Cannot open worker spool '$ev_path': $!\n";
+        };
+
+        my @wcmd = ( $^X, $SCRIPT_PATH, '--internal-worker', $job_path );
+        for my $a (@wcmd) {
+            if ( !defined($a) || $a =~ /[\x00\r\n]/ ) {
+                close $rfh;
+                unlink $job_path, $ev_path;
+                die "ERROR: Invalid control byte in worker command argv.\n";
+            }
+        }
+
+        # DEFENSIVE: On MSWin32, system(1, @wcmd) invokes spawnvp(P_NOWAIT)
+        # directly without cmd.exe. On POSIX (used for cross-platform testing
+        # of Win32Spawn), fork + exec achieves identical non-blocking re-exec.
+        my $pid;
+        if ($IS_WIN) {
+            $pid = system( 1, @wcmd );
+        }
+        else {
+            $pid = fork();
+            if ( defined $pid && $pid == 0 ) {
+                close $rfh;
+                close $self->{lock_fh} if $self->{lock_fh};
+                exec( { $wcmd[0] } @wcmd ) or POSIX::_exit(127);
+            }
+        }
+
+        if ( !defined($pid) || $pid <= 0 ) {
+            my $err = $!;
+            close $rfh;
+            unlink $job_path, $ev_path;
+            die "ERROR: Failed spawning worker process: $err\n";
+        }
+
+        return {
+            pid      => $pid,
+            slot     => $slot,
+            item     => $item,
+            ev_path  => $ev_path,
+            ev_fh    => $rfh,
+            job_path => $job_path,
+            buf      => '',
+            curl_pid => 0,
+            phase    => 'INIT',
+            skipped  => '',
+            samples  => [ [ time(), main::cur_dl_bytes( $item->{dest} ) ] ],
+        };
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::_drain_spool
+    # PURPOSE: Incrementally read newly appended bytes from a worker's NDJSON
+    #          spool, intercepting CURL_PID tracking frames and pushing all
+    #          other complete lines onto @$out_ref.
+    # ARGS:    $self    (STM::Pool::Win32Spawn) - Pool backend instance.
+    #          $w       (hashref)               - Worker descriptor.
+    #          $out_ref (arrayref)              - Receives [$w, $line] pairs.
+    # RETURNS: Void.
+    # THROWS:  None.
+    # SIDE FX: Advances $w->{ev_fh} file offset, updates $w->{buf}/curl_pid.
+    #=========================================================================
+    sub _drain_spool {
+        my ( $self, $w, $out_ref ) = @_;
+        return unless $w && $w->{ev_fh};
+        while (1) {
+            my $n = sysread( $w->{ev_fh}, my $chunk, 4096 );
+            last if !defined($n) || $n == 0;
+            $w->{buf} .= $chunk;
+            while ( $w->{buf} =~ s/^([^\n]*)\n// ) {
+                my $line = $1;
+                $line =~ s/\r$//;
+                local $@;
+                my $ev;
+                if (   eval { $ev = decode_json($line); 1 }
+                    && ref($ev) eq 'HASH'
+                    && ( $ev->{op} // '' ) eq 'CURL_PID' )
+                {
+                    my $cp = $ev->{pid};
+                    $w->{curl_pid} =
+                      ( defined($cp) && $cp =~ /^\d+$/ && $cp > 0 )
+                      ? $cp + 0
+                      : 0;
+                    next;
+                }
+                push @$out_ref, [ $w, $line ];
+            }
+        }
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::_close_and_unlink
+    # PURPOSE: Drain final spool lines, close the read handle FIRST (mandatory
+    #          on Windows to avoid EACCES), and unlink per-job tempfiles.
+    # ARGS:    $self (STM::Pool::Win32Spawn) - Pool backend instance.
+    #          $w    (hashref)               - Worker descriptor.
+    # RETURNS: Void.
+    # THROWS:  None.
+    # SIDE FX: Closes $w->{ev_fh} and unlinks ev_path + job_path.
+    #=========================================================================
+    sub _close_and_unlink {
+        my ( $self, $w ) = @_;
+        return unless $w;
+        my @tail;
+        $self->_drain_spool( $w, \@tail );
+        push @{ $w->{final_events} }, map { $_->[1] } @tail if @tail;
+
+        # DEFENSIVE: Close read handle before unlinking so Windows never fails
+        # unlink() with EACCES on open CRT handles lacking FILE_SHARE_DELETE.
+        if ( my $fh = delete $w->{ev_fh} ) {
+            close $fh;
+        }
+        for my $k (qw(ev_path job_path)) {
+            my $p = delete $w->{$k};
+            unlink $p if defined $p && !-l $p && -e $p;
+        }
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::_cleanup_dir
+    # PURPOSE: Remove any leftover sentinel/temp files inside the private
+    #          batch temp directory and rmdir the directory itself.
+    # ARGS:    $self (STM::Pool::Win32Spawn) - Pool backend instance.
+    # RETURNS: Void.
+    # THROWS:  None.
+    # SIDE FX: Unlinks regular files in $self->{tmp_dir} and removes it.
+    #=========================================================================
+    sub _cleanup_dir {
+        my ($self) = @_;
+        my $dir = $self->{tmp_dir};
+        return unless defined $dir && length $dir && !-l $dir && -d $dir;
+        if ( opendir my $dh, $dir ) {
+            for my $ent ( readdir $dh ) {
+                next if $ent eq '.' || $ent eq '..';
+                my $p = File::Spec->catfile( $dir, $ent );
+                unlink $p if !-l $p && -f $p;
+            }
+            closedir $dh;
+        }
+        rmdir $dir;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::poll_events
+    # PURPOSE: Poll all active worker event spools for newly appended NDJSON
+    #          lines, sleeping briefly when idle to bound supervisor CPU use.
+    # ARGS:    $self        (STM::Pool::Win32Spawn) - Pool backend instance.
+    #          $active_ref  (hashref)               - Active pid -> $w map.
+    #          $timeout_sec (number, optional)      - Idle poll sleep cap.
+    # RETURNS: List of [$w, $json_line] arrayrefs.
+    # THROWS:  None.
+    # SIDE FX: Reads from open spool handles; sleeps <= 0.05s if idle.
+    #=========================================================================
+    sub poll_events {
+        my ( $self, $active_ref, $timeout_sec ) = @_;
+        my @events;
+        for my $w ( values %$active_ref ) {
+            $self->_drain_spool( $w, \@events );
+        }
+        my $wait = defined($timeout_sec) ? $timeout_sec : 0.05;
+        if ( !@events && %$active_ref && $wait > 0 ) {
+            sleep( $wait < 0.05 ? $wait : 0.05 );
+        }
+        return @events;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::reap
+    # PURPOSE: Poll explicit worker PIDs with waitpid($pid, WNOHANG), drain
+    #          final spool frames, close handles, and unlink per-job files.
+    # ARGS:    $self       (STM::Pool::Win32Spawn) - Pool backend instance.
+    #          $active_ref (hashref)               - Mutated pid -> $w map.
+    # RETURNS: List of [$w, $status] arrayrefs for exited workers.
+    # THROWS:  None.
+    # SIDE FX: Reaps exited worker processes and cleans up per-job files.
+    #=========================================================================
+    sub reap {
+        my ( $self, $active_ref ) = @_;
+        my @reaped;
+
+        # DEFENSIVE: Always probe explicit positive PIDs rather than -1, as
+        # Win32 Perl's waitpid(-1, WNOHANG) does not reliably reap P_NOWAIT
+        # children across CRT handle tables.
+        for my $pid ( keys %$active_ref ) {
+            next unless $pid && $pid > 0;
+            my $res = waitpid( $pid, WNOHANG );
+            next if $res == 0;
+            my $status = ( $res == $pid ) ? $? : ( 1 << 8 );
+            my $w      = delete $active_ref->{$pid} or next;
+            $self->_close_and_unlink($w);
+            push @reaped, [ $w, $status ];
+        }
+        return @reaped;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::stop_all
+    # PURPOSE: Signal active workers via stop.sentinel so they kill curl and
+    #          unlink HF_TOKEN configs cleanly, escalate to TerminateProcess
+    #          after 1.5s if needed, and remove the batch temp directory.
+    # ARGS:    $self       (STM::Pool::Win32Spawn) - Pool backend instance.
+    #          $active_ref (hashref, optional)     - Active pid -> $w map.
+    # RETURNS: List of [$w, $status] arrayrefs reaped during shutdown.
+    # THROWS:  None.
+    # SIDE FX: Creates/removes stop.sentinel, terminates workers, removes dir.
+    #=========================================================================
+    sub stop_all {
+        my ( $self, $active_ref ) = @_;
+        my @reaped;
+        if ( $active_ref && %$active_ref ) {
+            if ( defined $self->{stop_path} && !-l $self->{stop_path} ) {
+                if ( open my $sfh, '>:raw', $self->{stop_path} ) {
+                    close $sfh;
+                }
+            }
+
+            my $deadline = time() + 1.5;
+            while ( %$active_ref && time() < $deadline ) {
+                push @reaped, $self->reap($active_ref);
+                sleep 0.05 if %$active_ref;
+            }
+
+            for my $pid ( keys %$active_ref ) {
+                my $w = delete $active_ref->{$pid} or next;
+                my @ign;
+                $self->_drain_spool( $w, \@ign );
+                push @{ $w->{final_events} }, map { $_->[1] } @ign if @ign;
+                kill( 'KILL', $w->{curl_pid} )
+                  if $w->{curl_pid} && $w->{curl_pid} > 0;
+                if ( $pid > 0 ) {
+                    kill( 'KILL', $pid );
+                    waitpid( $pid, 0 );
+                }
+                my $st = $?;
+                $self->_close_and_unlink($w);
+                push @reaped, [ $w, $st ];
+            }
+        }
+        $self->_cleanup_dir();
+        return @reaped;
+    }
+
+    #=========================================================================
+    # METHOD:  STM::Pool::Win32Spawn::DESTROY
+    # PURPOSE: Ensure the private per-batch temp directory is removed if the
+    #          owning supervisor exits via an uncaught exception.
+    # ARGS:    $self (STM::Pool::Win32Spawn) - Pool backend instance.
+    # RETURNS: Void.
+    # THROWS:  None.
+    # SIDE FX: Sweeps $self->{tmp_dir} when $$ == $self->{owner_pid}.
+    #=========================================================================
+    sub DESTROY {
+        my ($self) = @_;
+        local ( $!, $?, $@ );
+        return unless $self && ( $self->{owner_pid} // 0 ) == $$;
+        $self->_cleanup_dir();
+    }
+}
+
+#=============================================================================
+# SUBROUTINE: make_pool_backend
+# PURPOSE:    Instantiate the requested 4-method STM::Pool::* Strategy backend.
+# ARGS:       $mode (scalar string)     - 'posix' or 'win32_spawn'.
+#             $opts (hashref, optional) - Backend initialization options.
+# RETURNS:    Pool backend object, or undef if $mode is unsupported.
+# THROWS:     Propagates backend constructor errors (e.g. tempdir failure).
+# SIDE FX:    Allocates IO::Select (POSIX) or private batch tempdir (Win32).
+#=============================================================================
+sub make_pool_backend {
+    my ( $mode, $opts ) = @_;
+    $opts ||= {};
+    return STM::Pool::POSIX->new($opts) if ( $mode // '' ) eq 'posix';
+    return STM::Pool::Win32Spawn->new($opts)
+      if ( $mode // '' ) eq 'win32_spawn';
+    return undef;
+}
+
 #=============================================================================
 # SUBROUTINE: download_batch
-# PURPOSE:    Dispatch a queue of download items across a serial loop or a
-#             multiplexed POSIX worker pool with live ANSI progress bars and
-#             periodic + interrupt-safe .verified_hashes.json persistence.
+# PURPOSE:    Dispatch a queue of download items across a serial loop or an
+#             OS-agnostic multiplexed worker pool (STM::Pool::POSIX or
+#             STM::Pool::Win32Spawn) with live ANSI progress bars and periodic
+#             + interrupt-safe .verified_hashes.json persistence.
 # ARGS:       $queue_ref   (arrayref) - Queue item hashrefs to process.
 #             $max_workers (integer)  - Max concurrent workers (>= 1).
 #             $label       (string)   - Batch label for logs/dashboard header.
 # RETURNS:    List of failed queue item hashrefs (empty if all succeeded).
-# THROWS:     Dies if --fail-fast is set and an item fails, or pipe/fork fails;
-#             exits 130 (SIGINT) or 143 (SIGTERM/HUP/BREAK) on signal stop.
+# THROWS:     Dies if --fail-fast is set and an item fails, or worker spawn
+#             fails; exits 130 (SIGINT) or 143 (SIGTERM/HUP/BREAK) on signal.
 # SIDE FX:    Spawns/reaps workers, updates terminal, writes weights & ledger.
 #=============================================================================
 sub download_batch {
@@ -1945,12 +2790,24 @@ sub download_batch {
     return () unless @queue;
 
     $label ||= 'Batch';
-    if ( !$CAN_FORK && $max_workers > 1 ) {
-        print
-"==> [$label] Note: POSIX fork unavailable on $^O; running serially.\n";
+    $max_workers = 1 if !defined($max_workers) || $max_workers < 1;
+    if ( $IS_WIN && $max_workers > $WIN_MAX_WORKERS ) {
+        print "==> [$label] Note: clamping --parallel $max_workers to "
+          . "$WIN_MAX_WORKERS on Windows (Win32 wait-table limit).\n";
+        $max_workers = $WIN_MAX_WORKERS;
+    }
+
+    my $pool_mode =
+        $CAN_FORK ? 'posix'
+      : $IS_WIN   ? 'win32_spawn'
+      :             '';
+    if ( !$pool_mode && $max_workers > 1 ) {
+        print "==> [$label] Note: parallel worker pool unavailable on $^O; "
+          . "running serially.\n";
         $max_workers = 1;
     }
-    my $use_dashboard = ( $CAN_FORK && $progress && ansi_ok() ) ? 1 : 0;
+
+    my $use_dashboard = ( $pool_mode && $progress && ansi_ok() ) ? 1 : 0;
     my @trap_sigs     = grep { exists $SIG{$_} } qw(INT TERM HUP BREAK);
     my @failed;
 
@@ -1970,8 +2827,19 @@ sub download_batch {
         $last_ledger_flush = time();
     };
 
-    # Serial execution path (MSWin32, or 1 worker without live ANSI dashboard)
-    if ( !$CAN_FORK || ( !$use_dashboard && $max_workers <= 1 ) ) {
+    my $pool =
+      ( $pool_mode && ( $max_workers > 1 || $use_dashboard ) )
+      ? make_pool_backend(
+        $pool_mode,
+        {
+            trap_sigs => \@trap_sigs,
+            lock_fh   => $models_lock_fh,
+        }
+      )
+      : undef;
+
+   # Serial fallback path (1 worker without live ANSI dashboard, or non-pool OS)
+    if ( !$pool ) {
         my $stop_sig    = '';
         my $should_stop = sub { length($stop_sig) ? 1 : 0 };
 
@@ -2035,7 +2903,7 @@ sub download_batch {
         return @failed;
     }
 
-    # Parallel / ANSI-dashboard POSIX worker pool setup
+    # Shared cross-OS worker pool & ANSI dashboard orchestration
     my $total_files = scalar(@queue);
     my $total_bytes = 0;
     $total_bytes += ( $_->{size} || 0 ) for @queue;
@@ -2045,12 +2913,10 @@ sub download_batch {
       . fmt_size($total_bytes)
       . ") with $max_workers worker(s)\n";
 
-    my ( %active, %pipe_owner );
+    my %active;
     my @free_slots  = ( 1 .. $max_workers );
-    my $sel         = IO::Select->new();
     my $cols        = $use_dashboard ? term_cols() : 100;
     my $drawn       = 0;
-    my $parent_pid  = $$;
     my $winch_dirty = 0;
     my $stop_sig    = '';
 
@@ -2060,9 +2926,6 @@ sub download_batch {
     # in the supervisor loop can never be clobbered asynchronously.
     local $SIG{WINCH} = sub { local ( $!, $? ); $winch_dirty = 1; }
       if $use_dashboard && exists $SIG{WINCH};
-
-    my $cur_dl_bytes =
-      sub { file_size("$_[0].part") // file_size( $_[0] ) // 0 };
 
     # Erase previously drawn dashboard block via ANSI cursor-up + clear-to-EOS
     my $clear_dash = sub {
@@ -2077,92 +2940,55 @@ sub download_batch {
         $is_err ? warn "$text\n" : print "$text\n";
     };
 
-    # Drain NDJSON frames from one worker pipe (bounded or until EOF on reap)
-    my $drain_worker_pipe = sub {
-        my ( $w, $all ) = @_;
-        return if !$w || $w->{pipe_eof} || !$w->{pipe};
-        my $single = IO::Select->new( $w->{pipe} );
-        while ( $single->can_read(0) ) {
-            my $n = sysread( $w->{pipe}, my $chunk, 4096 );
-            if ( !defined $n || $n == 0 ) {
-                my $fn = fileno( $w->{pipe} );
-                delete $pipe_owner{$fn} if defined $fn;
-                $sel->remove( $w->{pipe} );
-                $w->{pipe_eof} = 1;
-                last;
-            }
-            $w->{buf} .= $chunk;
-            while ( $w->{buf} =~ s/^([^\n]*)\n// ) {
-                local $@;
-                my $ev;
-                my $ok = eval { $ev = decode_json($1); 1 };
-                next unless $ok && ref($ev) eq 'HASH';
-                my $op = $ev->{op} // '';
-                if ( $op eq 'PHASE' && defined $ev->{phase} ) {
-                    $w->{phase} = sanitize_print( $ev->{phase} );
-                }
-                elsif ( $op eq 'SKIP' && defined $ev->{reason} ) {
-                    $w->{skipped} = sanitize_print( $ev->{reason} );
-                }
+    # Validate and apply a single NDJSON worker event frame in the supervisor
+    my $process_worker_line = sub {
+        my ( $w, $line ) = @_;
+        return unless $w && defined $line;
+        local $@;
+        my $ev;
+        my $ok = eval { $ev = decode_json($line); 1 };
+        return unless $ok && ref($ev) eq 'HASH';
+        my $op = $ev->{op} // '';
+        if ( $op eq 'PHASE' && defined $ev->{phase} ) {
+            $w->{phase} = sanitize_print( $ev->{phase} );
+        }
+        elsif ( $op eq 'SKIP' && defined $ev->{reason} ) {
+            $w->{skipped} = sanitize_print( $ev->{reason} );
+        }
 
-                # DEFENSIVE: Enforce $ev->{dest} eq $w->{item}{dest} + strict
-                # hex/integer validation so a worker can only record a ledger
-                # entry for the exact destination path assigned to it.
-                elsif ( $op eq 'VERIFIED'
-                    && defined $ev->{dest}
-                    && $ev->{dest} eq $w->{item}{dest}
-                    && defined $ev->{sha256}
-                    && $ev->{sha256} =~ /^[0-9a-fA-F]{64}$/
-                    && 4 == grep { defined $ev->{$_} && $ev->{$_} =~ /^-?\d+$/ }
-                    @STAT_KEYS )
-                {
-                    $verified_ledger{ $ev->{dest} } = {
-                        sha256 => lc( $ev->{sha256} ),
-                        map { $_ => $ev->{$_} + 0 } @STAT_KEYS
-                    };
-                    $ledger_dirty = 1;
-                }
-                elsif ( $op eq 'WARN' && defined $ev->{msg} ) {
-                    $log_line->( "!!  " . sanitize_print( $ev->{msg} ), 1 );
-                }
-            }
-            last unless $all;
+        # DEFENSIVE: Enforce $ev->{dest} eq $w->{item}{dest} + strict
+        # hex/integer validation so a worker can only record a ledger
+        # entry for the exact destination path assigned to it.
+        elsif ( $op eq 'VERIFIED'
+            && defined $ev->{dest}
+            && $ev->{dest} eq $w->{item}{dest}
+            && defined $ev->{sha256}
+            && $ev->{sha256} =~ /^[0-9a-fA-F]{64}$/
+            && 4 == grep { defined $ev->{$_} && $ev->{$_} =~ /^-?\d+$/ }
+            @STAT_KEYS )
+        {
+            $verified_ledger{ $ev->{dest} } = {
+                sha256 => lc( $ev->{sha256} ),
+                map { $_ => $ev->{$_} + 0 } @STAT_KEYS
+            };
+            $ledger_dirty = 1;
+        }
+        elsif ( $op eq 'WARN' && defined $ev->{msg} ) {
+            $log_line->( "!!  " . sanitize_print( $ev->{msg} ), 1 );
         }
     };
 
-    # Flush remaining worker pipe bytes and release IO::Select descriptor
-    my $cleanup_worker = sub {
-        my ($w) = @_;
-        return unless $w;
-        $drain_worker_pipe->( $w, 1 );
-        if ( my $p = delete $w->{pipe} ) {
-            my $fn = fileno($p);
-            delete $pipe_owner{$fn} if defined $fn;
-            $sel->remove($p) unless $w->{pipe_eof};
-            close $p;
-        }
-    };
-
-    # Gracefully signal worker process groups (-$pid), escalate to SIGKILL
-    # after 1.5s if needed, flush verified ledger, and exit with 130/143
+    # Stop all pool workers + curl children, flush verified ledger, exit 130/143
     my $kill_all_workers = sub {
         my $sig_name = $_[0] || 'INT';
         $clear_dash->();
-        for my $pid ( keys %active ) {
-            kill 'TERM', -$pid, $pid;    # -$pid signals entire worker pgrp
+        for my $ev ( $pool->poll_events( \%active, 0 ) ) {
+            $process_worker_line->( $ev->[0], $ev->[1] );
         }
-        my $deadline = time() + 1.5;
-        while ( %active && time() < $deadline ) {
-            for my $pid ( keys %active ) {
-                $cleanup_worker->( delete $active{$pid} )
-                  if waitpid( $pid, WNOHANG ) != 0;
-            }
-            sleep 0.05 if %active;
-        }
-        for my $pid ( keys %active ) {
-            kill 'KILL', -$pid, $pid;
-            waitpid( $pid, 0 );
-            $cleanup_worker->( delete $active{$pid} );
+        for my $r ( $pool->stop_all( \%active ) ) {
+            my ($w) = @$r;
+            $process_worker_line->( $w, $_ )
+              for @{ delete $w->{final_events} || [] };
         }
         my $saved = ( $ledger_dirty && $ledger_file ) ? 1 : 0;
         $flush_ledger->();
@@ -2190,7 +3016,7 @@ sub download_batch {
             my $item  = $w->{item};
             my $dest  = $item->{dest};
             my $sz    = $item->{size} || 0;
-            my $cur   = $cur_dl_bytes->($dest);
+            my $cur   = cur_dl_bytes($dest);
             my $phase = $w->{phase} || 'INIT';
 
             my $rate = 0;
@@ -2285,14 +3111,14 @@ sub download_batch {
         $drawn = scalar(@lines);
     };
 
-    # Non-blockingly reap exited workers, drain final IPC events, and free slots
+    # Non-blockingly reap exited workers, process final IPC, and free slots
     my $reap_finished = sub {
         my $reaped = 0;
-        while ( ( my $pid = waitpid( -1, WNOHANG ) ) > 0 ) {
-            my $status = $?;
-            my $w      = delete $active{$pid} or next;
+        for my $r ( $pool->reap( \%active ) ) {
+            my ( $w, $status ) = @$r;
             $reaped++;
-            $cleanup_worker->($w);
+            $process_worker_line->( $w, $_ )
+              for @{ delete $w->{final_events} || [] };
             @free_slots = sort { $a <=> $b } ( @free_slots, $w->{slot} );
 
             my $item = $w->{item};
@@ -2301,9 +3127,9 @@ sub download_batch {
 
             if ( $status != 0 ) {
                 $fail_count++;
+                my $ecode = ( $status >> 8 ) || ( $status & 127 ) || 1;
                 $log_line->(
-                    sprintf( "!!  [FAIL exit=%d] %s", ( $status >> 8 ), $dest ),
-                    1
+                    sprintf( "!!  [FAIL exit=%d] %s", $ecode, $dest ), 1
                 );
                 push @failed, $item;
             }
@@ -2328,7 +3154,7 @@ sub download_batch {
         return $reaped;
     };
 
-    # Main supervisor event loop: spawn workers, multiplex pipes, refresh UI
+    # Main supervisor event loop: spawn workers, poll events, reap, refresh UI
     my ( $idx, $last_render ) = ( 0, 0 );
     while ( $idx < @queue || %active ) {
         $kill_all_workers->($stop_sig) if length $stop_sig;
@@ -2343,50 +3169,17 @@ sub download_batch {
             && !length($stop_sig) )
         {
             my $item = $queue[ $idx++ ];
-            make_path( dirname( $item->{dest} ) );
-
-            pipe( my $rfh, my $wfh ) or die "ERROR: pipe() failed: $!\n";
-            my $pid = fork();
-            die "ERROR: fork() failed: $!\n" unless defined $pid;
-
-            if ( $pid == 0 ) {
-
-                # DEFENSIVE: Place worker into its own process group in BOTH
-                # child and parent to close the fork-to-kill scheduling race,
-                # restore default signal disposition, and close inherited lock
-                # and sibling worker descriptors before running curl.
-                eval { POSIX::setpgid( 0, 0 ) };
-                @SIG{@trap_sigs} = ('DEFAULT') x scalar(@trap_sigs);
-                close $rfh;
-                close $models_lock_fh if $models_lock_fh;
-                for my $other ( values %active ) {
-                    close $other->{pipe} if $other->{pipe};
-                }
-                select( ( select($wfh), $| = 1 )[0] );    # Unbuffered IPC pipe
-                my $rc =
-                  download_and_verify( $item, sub { print $wfh "$_[0]\n"; },
-                    $parent_pid, \%verified_ledger );
-                close $wfh;
-                _exit($rc);
-            }
-
-            eval { POSIX::setpgid( $pid, $pid ) };    # Dual parent setpgid
-            close $wfh;
             my $slot = shift @free_slots;
-            my $w    = {
-                pid      => $pid,
-                slot     => $slot,
-                item     => $item,
-                pipe     => $rfh,
-                pipe_eof => 0,
-                buf      => '',
-                phase    => 'INIT',
-                skipped  => '',
-                samples  => [ [ time(), $cur_dl_bytes->( $item->{dest} ) ] ],
-            };
-            $active{$pid} = $w;
-            $pipe_owner{ fileno($rfh) } = $w if defined fileno($rfh);
-            $sel->add($rfh);
+            local $@;
+            my $w = eval { $pool->spawn( $slot, $item, \%verified_ledger ) };
+            if ( !$w ) {
+                my $err = $@ || "ERROR: Worker spawn failed.\n";
+                $clear_dash->();
+                $pool->stop_all( \%active );
+                $flush_ledger->();
+                die $err;
+            }
+            $active{ $w->{pid} } = $w;
             $log_line->(
                 sprintf(
                     "==> [START W%d] %s/%s",
@@ -2399,15 +3192,8 @@ sub download_batch {
         }
 
         $kill_all_workers->($stop_sig) if length $stop_sig;
-        if ( $sel->count() > 0 ) {
-            for my $fh ( $sel->can_read(0.15) ) {
-                my $fn = fileno($fh);
-                $drain_worker_pipe->( $pipe_owner{$fn}, 0 )
-                  if defined $fn && $pipe_owner{$fn};
-            }
-        }
-        elsif (%active) {
-            sleep 0.05;
+        for my $ev ( $pool->poll_events( \%active, 0.15 ) ) {
+            $process_worker_line->( $ev->[0], $ev->[1] );
         }
 
         $kill_all_workers->($stop_sig) if length $stop_sig;
@@ -2417,6 +3203,7 @@ sub download_batch {
           if $ledger_dirty && ( $now - $last_ledger_flush ) >= 30;
         if ( $use_dashboard && ( $reaped || ( $now - $last_render ) >= 0.25 ) )
         {
+            $cols = term_cols() if $IS_WIN;
             $render_dash->();
             $last_render = $now;
         }
@@ -2424,6 +3211,7 @@ sub download_batch {
         last if $fail_fast && @failed && !%active;
     }
 
+    $pool->stop_all( \%active );
     $clear_dash->();
     print sprintf(
         "==> [$label] Complete: %d/%d file(s) succeeded (%s)%s\n",
@@ -3471,8 +4259,8 @@ This documentation refers to C<setup_ai.pl> (SaveTheModels) version 1.0 (2026).
     ./setup_ai.pl --config ai_config.yaml \
         --models-dir /mnt/storage/ai-models --verify-only
 
-    # Windows (Strawberry Perl + built-in curl.exe):
-    perl setup_ai.pl --config ai_config.yaml --skip-build --skip-python
+    # Windows (Strawberry Perl + built-in curl.exe, parallel + live ANSI bars):
+    perl setup_ai.pl --config ai_config.yaml --skip-build --skip-python --parallel 4
 
 =head1 REQUIRED ARGUMENTS
 
@@ -3560,15 +4348,22 @@ C<sysctl>, falling back to C<4>; clamped to C<< >= 1 >>).
 
 =item C<--parallel N>
 
-Number of concurrent forked worker processes for C<curl> downloads and SHA256
-verification on POSIX platforms (default: C<1>; clamped to C<< >= 1 >>; runs
-serially on platforms without native POSIX C<fork> such as C<MSWin32>).
+Number of concurrent worker processes for C<curl> downloads and SHA256
+verification across POSIX and Windows (default: C<1>; clamped to C<< >= 1 >>,
+and capped at C<32> on Windows to stay safely within the Win32 CRT 64-object
+wait table). POSIX platforms use C<STM::Pool::POSIX> (C<fork()> + pipes +
+C<IO::Select>); Windows (C<MSWin32>) uses C<STM::Pool::Win32Spawn>
+(asynchronous C<system(1, ...)> re-exec workers with append-only NDJSON event
+spools).
 
 =item C<--progress> / C<--no-progress>
 
-Enable or disable the live multi-line ANSI progress dashboard on POSIX TTYs
-and C<curl --progress-bar> on interactive non-fork terminals (default: enabled
-automatically when C<STDOUT> is an ANSI-capable terminal).
+Enable or disable the live multi-line ANSI progress dashboard across POSIX and
+Windows ANSI-capable TTYs (Windows Terminal, ConPTY, C<ANSICON>, or
+C<Win32::Console::ANSI>), falling back to C<curl --progress-bar> on legacy
+non-ANSI interactive consoles with C<--parallel 1> and plain log lines when
+redirected or when C<--no-progress> is set (default: enabled automatically when
+C<STDOUT> is an ANSI-capable terminal).
 
 =item C<--retries N>
 
@@ -3688,9 +4483,11 @@ C<STDERR>).
 
 Interrupted by C<SIGINT> (C<Ctrl-C>, exit C<130>) or
 C<SIGTERM>/C<SIGHUP>/C<SIGBREAK> (exit C<143>). All active workers and C<curl>
-children (both POSIX process groups and asynchronous Windows C<P_NOWAIT>
-spawns) are terminated cleanly, C<.verified_hashes.json> is flushed
-atomically, and C<.part> files are preserved for C<--resume>.
+children (both POSIX process groups via C<STM::Pool::POSIX> and Windows
+C<system(1, ...)> workers + grandchild C<curl.exe> processes via
+C<STM::Pool::Win32Spawn>) are terminated cleanly, temporary C<HF_TOKEN> and IPC
+spool files are unlinked, C<.verified_hashes.json> is flushed atomically, and
+C<.part> files are preserved for C<--resume>.
 
 =item C<ERROR: Another setup_ai.pl instance (PID ...) is already writing to '...'.>
 
@@ -3751,7 +4548,7 @@ C<HIP_VISIBLE_DEVICES>.
 
 =item * B<Required for all modes (weights archival, verification, discovery):> Perl 5 core modules (C<Config>, C<Cwd>, C<Digest::SHA>, C<Errno>, C<Fcntl>, C<File::Basename>, C<File::Find>, C<File::Path>, C<File::Spec>, C<File::Temp>, C<Getopt::Long>, C<IO::Select>, C<JSON::PP>, C<POSIX>, C<Text::ParseWords>, C<Time::HiRes>), CPAN module C<YAML::Tiny>, and external C<curl>.
 
-=item * B<Optional Windows Perl modules:> C<Win32API::File> (native C<MoveFileEx> atomic replacement, with pure-Perl backup-swap fallback) and C<Win32::Console::ANSI> (legacy console VT support).
+=item * B<Optional Windows Perl modules:> C<Win32API::File> (native C<MoveFileEx> atomic replacement, with pure-Perl backup-swap fallback), C<Win32::Console> (live terminal column detection for the ANSI progress dashboard, falling back to C<$ENV{COLUMNS}> or C<100> columns), and C<Win32::Console::ANSI> (legacy C<conhost.exe> VT support; Windows Terminal and ConPTY work natively without it). C<STM::Pool::Win32Spawn> itself uses 100% core Perl.
 
 =item * B<Optional local build & runtime tools (Stage 1 / Stage 2 / C<run_model.pl>):> C<git>, C<cmake>, a C/C++ compiler toolchain, GPU SDKs (CUDA C<nvcc>, Vulkan SDK, Xcode Metal, or ROCm), C<python3> with C<venv>, and C<espeak-ng> (for Kokoro TTS).
 
@@ -3761,7 +4558,7 @@ C<HIP_VISIBLE_DEVICES>.
 
 =over 4
 
-=item * Native Windows (C<MSWin32>) lacks true POSIX C<fork()>; C<--parallel> automatically runs serially on Windows while preserving resumable C<curl> downloads and SHA256 verification.
+=item * Native Windows (C<MSWin32>) lacks true POSIX C<fork()> (Perl's Win32 C<fork> is an in-process C<ithreads> emulation); instead of pseudo-fork, C<setup_ai.pl> dispatches true OS worker processes via C<STM::Pool::Win32Spawn> (C<system(1, ...)> with C<--internal-worker> and append-only NDJSON spool files) and caps C<--parallel> at C<32> to stay safely within the 64-handle Win32 CRT C<waitpid> table.
 
 =item * Windows C<.bat> and C<.cmd> tool wrappers are ignored by design so C<cmd.exe> never parses C<&> or C<%> in URLs or model flags.
 
