@@ -813,6 +813,35 @@ sub retry_delay {
 }
 
 #=============================================================================
+# SUBROUTINE: interruptible_sleep
+# PURPOSE:    Sleep up to $seconds in short 0.1s slices while polling
+#             $should_stop so deferred %SIG handlers (especially on MSWin32)
+#             break out of retry waits immediately.
+# ARGS:       $seconds     (number)            - Total wait duration in secs.
+#             $should_stop (coderef, optional) - Returns true on stop signal.
+# RETURNS:    1 if interrupted early by $should_stop->(); 0 otherwise.
+# THROWS:     None.
+# SIDE FX:    Calls Time::HiRes::sleep() in <= 0.1s increments.
+#=============================================================================
+sub interruptible_sleep {
+    my ( $seconds, $should_stop ) = @_;
+    return 1 if $should_stop && $should_stop->();
+    return 0 if !defined($seconds) || $seconds <= 0;
+
+    # DEFENSIVE: On MSWin32, win32_ctrlhandler sets PL_psig_pend on a separate
+    # console thread without waking Win32 Sleep()/MsgWaitForMultipleObjects().
+    # Slicing into 0.1s steps runs PERL_ASYNC_CHECK() 10x/sec during backoffs.
+    my $deadline = time() + $seconds;
+    while (1) {
+        return 1 if $should_stop && $should_stop->();
+        my $rem = $deadline - time();
+        last if $rem <= 0;
+        sleep( $rem > 0.1 ? 0.1 : $rem );
+    }
+    return ( $should_stop && $should_stop->() ) ? 1 : 0;
+}
+
+#=============================================================================
 # SUBROUTINE: uri_escape_path
 # PURPOSE:    Percent-encode characters outside unreserved URI path tokens
 #             while preserving '/' path separators.
@@ -1064,8 +1093,14 @@ sub run_cmd {
     die "ERROR: Empty command\n" unless @cmd;
     my $exe = has_tool( $cmd[0] ) // $cmd[0];
     print "==> Running: @cmd\n";
-    system( {$exe} $exe, @cmd[ 1 .. $#cmd ] ) == 0    # Bypass /bin/sh
-      or die "ERROR: Command failed (exit " . ( $? >> 8 ) . "): @cmd\n";
+    my $rc = system( {$exe} $exe, @cmd[ 1 .. $#cmd ] );    # Bypass /bin/sh
+    return if $rc == 0;
+
+    # DEFENSIVE: POSIX system() masks SIGINT in parent; honor child SIGINT/TERM
+    # immediately instead of letting Stage 1/2 eval treat Ctrl-C as non-fatal.
+    my $sig = !$IS_WIN ? ( $rc & 127 ) : 0;
+    exit( 128 + $sig ) if $sig == 2 || $sig == 15;
+    die "ERROR: Command failed (exit " . ( $rc >> 8 ) . "): @cmd\n";
 }
 
 #=============================================================================
@@ -1075,7 +1110,8 @@ sub run_cmd {
 # ARGS:       $label (scalar string) - Step label for progress/retry logs.
 #             @cmd                   - Executable and literal argument list.
 # RETURNS:    1 as soon as an attempt exits 0.
-# THROWS:     Dies if @cmd is empty or all $retries attempts exit non-zero.
+# THROWS:     Dies if @cmd is empty or all $retries attempts exit non-zero;
+#             exits 130/143 if child was killed by SIGINT/SIGTERM on POSIX.
 # SIDE FX:    Spawns child processes and sleeps between failed attempts.
 #=============================================================================
 sub run_cmd_retry {
@@ -1086,6 +1122,8 @@ sub run_cmd_retry {
         print "==> [$label attempt $attempt/$retries] @cmd\n";
         my $rc = system( {$exe} $exe, @cmd[ 1 .. $#cmd ] );
         return 1 if $rc == 0;
+        my $sig = !$IS_WIN ? ( $rc & 127 ) : 0;
+        exit( 128 + $sig ) if $sig == 2 || $sig == 15;
         my $code = $rc >> 8;
         die "$label failed after $retries attempts (last exit $code)\n"
           if $attempt >= $retries;
@@ -1358,16 +1396,18 @@ sub hf_list_files_recursive {
 # SUBROUTINE: remote_url_size
 # PURPOSE:    Determine the final payload byte length of an HTTPS URL via
 #             redirect-following HTTP HEAD requests.
-# ARGS:       $url (scalar string) - Target HTTPS URL.
-# RETURNS:    Numeric Content-Length in bytes, or undef if unavailable.
+# ARGS:       $url         (scalar string)     - Target HTTPS URL.
+#             $should_stop (coderef, optional) - Stop-signal predicate.
+# RETURNS:    Numeric Content-Length in bytes, or undef if unavailable/stopped.
 # THROWS:     Dies if $url is not a valid HTTPS URL.
 # SIDE FX:    Issues up to 3 curl -I HEAD requests.
 #=============================================================================
 sub remote_url_size {
-    my ($url) = @_;
+    my ( $url, $should_stop ) = @_;
     die "ERROR: Refusing non-HTTPS URL: '" . sanitize_print($url) . "'\n"
       unless is_https_url($url);
     for my $attempt ( 1 .. 3 ) {
+        return undef if $should_stop && $should_stop->();
         my ( $cfg_path, @auth ) = make_hf_curl_cfg($url);
         my $hdr = capture_cmd(
             0,        'curl',          '-fsSILg', '--proto',
@@ -1376,6 +1416,7 @@ sub remote_url_size {
             '--',     $url
         );
         unlink $cfg_path if defined $cfg_path;
+        return undef     if $should_stop && $should_stop->();
         if ( defined $hdr ) {
 
            # DEFENSIVE: Walk all headers so a 302 redirect's 'Content-Length: 0'
@@ -1384,7 +1425,9 @@ sub remote_url_size {
             $size = $1 while $hdr =~ /^content-length:\s*(\d+)/igm;
             return $size + 0 if defined $size;    # + 0 coerces string to IV/NV
         }
-        sleep( 2 * $attempt ) if $attempt < 3;
+        last
+          if $attempt < 3
+          && interruptible_sleep( 2 * $attempt, $should_stop );
     }
     return undef;
 }
@@ -1434,24 +1477,48 @@ sub hf_resolve_url_meta {
 
 #=============================================================================
 # SUBROUTINE: file_sha256
-# PURPOSE:    Stream a regular non-symlink file through Digest::SHA in binary
-#             mode and return its lowercase 64-character hex SHA256 digest.
-# ARGS:       $path (scalar string) - Local file path to hash.
-# RETURNS:    Lowercase 64-hex SHA256 string, or '' on missing/symlink/IO error.
-# THROWS:     None (traps I/O exceptions via eval and warns).
-# SIDE FX:    Reads entire file sequentially from disk.
+# PURPOSE:    Stream a regular non-symlink file through Digest::SHA in 1 MiB
+#             raw chunks and return its lowercase 64-character hex SHA256.
+# ARGS:       $path        (scalar string)     - Local file path to hash.
+#             $should_stop (coderef, optional) - Stop-signal predicate.
+# RETURNS:    Lowercase 64-hex SHA256 string, or '' on missing/symlink/stop/IO.
+# THROWS:     None (traps I/O exceptions via eval and warns unless stopped).
+# SIDE FX:    Reads file sequentially in 1 MiB blocks from disk.
 #=============================================================================
 sub file_sha256 {
-    my ($path) = @_;
+    my ( $path, $should_stop ) = @_;
     return '' unless defined($path) && !-l $path && -f $path;
+    return '' if $should_stop && $should_stop->();
     local $@;
-    my $hex = '';
-    my $ok  = eval {
+
+    # DEFENSIVE: Read in 1 MiB Perl sysread() chunks instead of monolithic XS
+    # $sha->addfile() so PERL_ASYNC_CHECK() dispatches Ctrl-C signals promptly
+    # on MSWin32 rather than blocking until a multi-ten-GB file finishes EOF.
+    my ( $hex, $stopped ) = ( '', 0 );
+    my $ok = eval {
+        open my $fh, '<:raw', $path or die "$!\n";
         my $sha = Digest::SHA->new(256);
-        $sha->addfile( $path, 'b' );    # 'b' forces raw binary read on Win32
-        $hex = lc( $sha->hexdigest );
+        my $buf = '';
+        while (1) {
+            if ( $should_stop && $should_stop->() ) {
+                $stopped = 1;
+                last;
+            }
+            my $n = sysread( $fh, $buf, 1_048_576 );
+            if ( !defined $n ) {
+                next if $!{EINTR};
+                my $err = $!;
+                close $fh;
+                die "$err\n";
+            }
+            last if $n == 0;
+            $sha->add($buf);
+        }
+        close $fh;
+        $hex = lc( $sha->hexdigest ) unless $stopped;
         1;
     };
+    return '' if $stopped;
     warn "WARN: SHA256 read failed for '$path': $@\n" unless $ok;
     return $hex;
 }
@@ -1459,23 +1526,27 @@ sub file_sha256 {
 #=============================================================================
 # SUBROUTINE: run_curl
 # PURPOSE:    Download a single HTTPS URL to $dest via curl (without curl's
-#             internal --retry so Perl owns backoff) while preventing orphaned
-#             curl processes if a POSIX worker's parent exits unexpectedly.
-# ARGS:       $url        (scalar string)     - Validated HTTPS URL.
-#             $dest       (scalar string)     - Target '.part' file path.
-#             $resume_dl  (boolean)           - Pass '-C -' if $dest has bytes.
-#             $quiet      (boolean)           - Suppress curl stderr/progress.
-#             $parent_pid (integer, optional) - Worker's original parent PID.
-# RETURNS:    Raw wait status ($?) from curl (0 on HTTP 2xx/206 success).
+#             internal --retry so Perl owns backoff) while polling WNOHANG for
+#             immediate Ctrl-C termination on Windows/serial runs and orphan
+#             reaping inside POSIX parallel workers.
+# ARGS:       $url         (scalar string)     - Validated HTTPS URL.
+#             $dest        (scalar string)     - Target '.part' file path.
+#             $resume_dl   (boolean)           - Pass '-C -' if $dest has bytes.
+#             $quiet       (boolean)           - Suppress curl stderr/progress.
+#             $parent_pid  (integer, optional) - Worker's original parent PID.
+#             $should_stop (coderef, optional) - Serial stop-signal predicate.
+# RETURNS:    Raw wait status ($?) from curl (0 on HTTP 2xx/206 success;
+#             130 << 8 when aborted via $should_stop).
 # THROWS:     Calls POSIX::_exit(143) inside worker if $parent_pid changes.
-# SIDE FX:    Writes/appends $dest, spawns curl, and unlinks auth tempfile.
+# SIDE FX:    Writes/appends $dest, spawns/reaps curl, unlinks auth tempfile.
 #=============================================================================
 sub run_curl {
-    my ( $url, $dest, $resume_dl, $quiet, $parent_pid ) = @_;
+    my ( $url, $dest, $resume_dl, $quiet, $parent_pid, $should_stop ) = @_;
     return 1 unless is_https_url($url);
 
     # Reject '-' so curl never streams binary weights to STDOUT instead of disk
     return 1 if !defined($dest) || !length($dest) || $dest eq '-' || -l $dest;
+    return 130 << 8 if $should_stop && $should_stop->();
     my $curl_exe = has_tool('curl') or return 127 << 8;
 
     my @mode =
@@ -1492,30 +1563,42 @@ sub run_curl {
     push @cmd, ( '-C', '-' ) if $resume_dl && defined($cur_sz) && $cur_sz > 0;
     push @cmd, ( @auth, '-o', $dest, '--', $url );
 
-    my $rc;
-    if ( !( $parent_pid && $CAN_FORK ) ) {
-        $rc = system( { $cmd[0] } @cmd );
+    my $cpid;
+    if ($CAN_FORK) {
+
+        # DEFENSIVE: Fork curl on both POSIX workers and POSIX serial mode so
+        # system() never masks SIGINT in the parent and workers can watch ppid.
+        $cpid = fork();
+        if ( !defined $cpid ) {
+            unlink $cfg_path if defined $cfg_path;
+            return -1;
+        }
+        if ( $cpid == 0 ) {
+            exec( { $cmd[0] } @cmd ) or _exit(127);
+        }
+    }
+    elsif ($IS_WIN) {
+
+        # DEFENSIVE: Spawn curl.exe asynchronously via Win32 P_NOWAIT (mode 1)
+        # and poll WNOHANG below. Synchronous system() blocks inside C
+        # win32_msgwait(INFINITE) without dispatching Perl %SIG handlers and
+        # emits a spurious 'Can't spawn' warning on STATUS_CONTROL_C_EXIT.
+        $cpid = system( 1, @cmd );
+        if ( !defined($cpid) || $cpid <= 0 ) {
+            unlink $cfg_path if defined $cfg_path;
+            return -1;
+        }
+    }
+    else {
+        my $rc = system( { $cmd[0] } @cmd );
         unlink $cfg_path if defined $cfg_path;
         return $rc;
-    }
-
-    # DEFENSIVE: Inside POSIX parallel workers, fork curl and poll WNOHANG +
-    # getppid() every 250ms so if the supervisor dies (e.g. SIGKILL), the
-    # worker immediately reaps curl and purges the HF_TOKEN tempfile instead
-    # of leaving multi-gigabyte orphan downloads running in the background.
-    my $cpid = fork();
-    if ( !defined $cpid ) {
-        unlink $cfg_path if defined $cfg_path;
-        return -1;
-    }
-    if ( $cpid == 0 ) {
-        exec( { $cmd[0] } @cmd ) or _exit(127);
     }
 
     while (1) {
         my $res = waitpid( $cpid, WNOHANG );
         if ( $res == $cpid ) {
-            $rc = $?;
+            my $rc = $?;
             unlink $cfg_path if defined $cfg_path;
             return $rc;
         }
@@ -1523,14 +1606,31 @@ sub run_curl {
             unlink $cfg_path if defined $cfg_path;
             return -1;
         }
-        if ( getppid() != $parent_pid ) {
+        if ( $parent_pid && $CAN_FORK && getppid() != $parent_pid ) {
             kill 'TERM', $cpid;
             sleep 0.25;
             kill 'KILL', $cpid if waitpid( $cpid, WNOHANG ) == 0;
             unlink $cfg_path if defined $cfg_path;
             _exit(143);
         }
-        sleep 0.25;
+        if ( $should_stop && $should_stop->() ) {
+            kill 'TERM', $cpid;    # Sends CTRL_BREAK_EVENT to pgrp on MSWin32
+            my $reaped = 0;
+            for ( 1 .. 5 ) {
+                if ( waitpid( $cpid, WNOHANG ) != 0 ) {
+                    $reaped = 1;
+                    last;
+                }
+                sleep 0.05;
+            }
+            if ( !$reaped ) {
+                kill 'KILL', $cpid;    # TerminateProcess() on MSWin32
+                waitpid( $cpid, 0 );
+            }
+            unlink $cfg_path if defined $cfg_path;
+            return 130 << 8;
+        }
+        sleep 0.1;
     }
 }
 
@@ -1557,13 +1657,16 @@ fresh stat+SHA256 tuple.
 #             $emit         (coderef, optional) - Worker NDJSON emitter.
 #             $parent_pid   (integer, optional) - Supervisor PID for watch.
 #             $verified_ref (hashref, optional) - Loaded .verified_hashes.json.
-# RETURNS:    0 on verified success/skip; non-zero exit code (1..255) on fail.
+#             $should_stop  (coderef, optional) - Serial stop-signal predicate.
+# RETURNS:    0 on verified success/skip; non-zero exit code (1..255) on fail
+#             (130/143 when interrupted cleanly via $should_stop).
 # THROWS:     Calls POSIX::_exit(143) in forked worker if supervisor vanishes.
 # SIDE FX:    Creates/deletes <dest>.part, atomically writes <dest>, emits IPC
 #             events (parallel) or mutates %$verified_ref in place (serial).
 #=============================================================================
 sub download_and_verify {
-    my ( $item, $emit, $parent_pid, $verified_ref ) = @_;
+    my ( $item, $emit, $parent_pid, $verified_ref, $should_stop ) = @_;
+    return 130 if $should_stop && $should_stop->();
     my ( $url, $dest, $expected, $size ) = @{$item}{qw(url dest sha256 size)};
     my $part  = "$dest.part";
     my $name  = sanitize_print( basename($dest) );
@@ -1627,12 +1730,17 @@ sub download_and_verify {
                   && 4 == grep { defined $rec->{$_} && $st->{$_} == $rec->{$_} }
                   @STAT_KEYS );
             return $skip_ok->('cached-sha256') if $ledger_ok;
-            return $skip_ok->( 'valid', 1 )
-              if ( !defined($size) || $local_sz == $size )
-              && file_sha256($dest) eq lc($expected);
+            my $cur_sha =
+              ( !defined($size) || $local_sz == $size )
+              ? file_sha256( $dest, $should_stop )
+              : '';
+            return 130                      if $should_stop && $should_stop->();
+            return $skip_ok->( 'valid', 1 ) if $cur_sha eq lc($expected);
         }
         else {
-            my $remote_sz = defined($size) ? $size : remote_url_size($url);
+            my $remote_sz =
+              defined($size) ? $size : remote_url_size( $url, $should_stop );
+            return 130 if $should_stop && $should_stop->();
             return $skip_ok->('size-match')
               if defined($remote_sz) && $local_sz == $remote_sz;
         }
@@ -1657,6 +1765,7 @@ sub download_and_verify {
 
     # Phase 2: Two-round staging to .part (Round 1: resume; Round 2: clean)
     for my $round ( 1 .. 2 ) {
+        return 130 if $should_stop && $should_stop->();
         my $part_sz = file_size($part);
         if ( $round > 1 && defined $part_sz ) {
             unlink $part;
@@ -1673,6 +1782,7 @@ sub download_and_verify {
         my $use_resume = ( $round == 1 ) ? 1 : 0;
         for my $attempt ( 1 .. $retries ) {
             _exit(143) if $parent_pid && $CAN_FORK && getppid() != $parent_pid;
+            return 130 if $should_stop && $should_stop->();
 
             my $cur_sz = file_size($part);
             if ( defined($cur_sz) && defined($size) ) {
@@ -1695,7 +1805,16 @@ sub download_and_verify {
 "==> Downloading $dest (round $round, attempt $attempt/$retries)\n"
               unless $quiet;
 
-            $rc = run_curl( $url, $part, $use_resume, $quiet, $parent_pid );
+            $rc = run_curl( $url, $part, $use_resume, $quiet, $parent_pid,
+                $should_stop );
+
+            # DEFENSIVE: Abort before range-error .part deletion or backoff
+            # sleep if Ctrl-C/SIGTERM arrived on Windows or POSIX serial mode.
+            return 130 if $should_stop && $should_stop->();
+            if ( !$IS_WIN ) {
+                my $sig = $rc & 127;
+                return 128 + $sig if $sig == 2 || $sig == 15 || $sig == 1;
+            }
             last if $rc == 0;
 
             # DEFENSIVE: curl exit 33 (HTTP range error) or 22 (HTTP >= 400,
@@ -1711,7 +1830,7 @@ sub download_and_verify {
                 $say_warn->(
 "[RETRY $attempt/$retries] $name (curl exit $code); waiting ${delay}s..."
                 );
-                sleep $delay;
+                return 130 if interruptible_sleep( $delay, $should_stop );
             }
         }
         return ( ( $rc >> 8 ) || 1 ) if $rc != 0;
@@ -1745,7 +1864,11 @@ sub download_and_verify {
 
         if ( $verify && $expected ) {
             $say_phase->('VERIFY');
-            my $actual = file_sha256($part);
+            my $actual = file_sha256( $part, $should_stop );
+
+            # DEFENSIVE: Never treat an interrupted hash read as a mismatch
+            # that unlinks a freshly downloaded multi-gigabyte .part file.
+            return 130 if $should_stop && $should_stop->();
             if ( $actual ne lc($expected) ) {
                 my $c = $mismatch->(
                     "[SHA256 MISMATCH] $name (got $actual, expected $expected)",
@@ -1771,18 +1894,22 @@ sub download_and_verify {
 
 =for concurrency
 download_batch() coordinates up to $max_workers forked POSIX download workers
-(falling back cleanly to serial execution on MSWin32). Five invariants keep
-parallel execution race- and signal-safe: (1) destination paths are
-deduplicated up front so two workers never contend on the same .part file;
-(2) each worker streams newline-delimited JSON events over a dedicated pipe,
-and VERIFIED records are accepted only when $ev->{dest} matches that worker's
-assigned $w->{item}{dest}; (3) BOTH child and parent call POSIX::setpgid() so
-kill('TERM', -$pid, $pid) reliably reaches both the worker and its grandchild
-curl process regardless of scheduler ordering after fork(); (4) forked
-children close $models_lock_fh and sibling pipes so lock/EOF lifetimes stay
-owned exclusively by the supervisor; and (5) SIGWINCH and INT/TERM/HUP/BREAK
-handlers touch only lexical flags while localizing ($!, $?), deferring all
-process teardown and .verified_hashes.json atomic flushes to the main loop.
+(falling back cleanly to serial execution on MSWin32 even when --parallel > 1).
+Six invariants keep both parallel and serial execution race- and signal-safe:
+(1) destination paths are deduplicated up front so workers never contend on the
+same .part file; (2) each POSIX worker streams newline-delimited JSON events
+over a dedicated pipe, and VERIFIED records are accepted only when $ev->{dest}
+matches that worker's assigned $w->{item}{dest}; (3) BOTH child and parent call
+POSIX::setpgid() so kill('TERM', -$pid, $pid) reliably reaches both the worker
+and its grandchild curl process regardless of scheduler ordering after fork();
+(4) forked children close $models_lock_fh and sibling pipes so lock/EOF
+lifetimes stay owned exclusively by the supervisor; (5) SIGWINCH and
+INT/TERM/HUP/BREAK handlers touch only lexical flags while localizing ($!, $?),
+deferring all process teardown and .verified_hashes.json atomic flushes to the
+main loop; and (6) in serial/MSWin32 mode, $should_stop propagates into P_NOWAIT
+WNOHANG curl polling, 0.1s-sliced backoff sleeps, and 1 MiB chunked SHA256
+reads so Ctrl-C terminates curl.exe immediately without retrying or unlinking
+partial .part files.
 
 =cut
 
@@ -1845,13 +1972,15 @@ sub download_batch {
 
     # Serial execution path (MSWin32, or 1 worker without live ANSI dashboard)
     if ( !$CAN_FORK || ( !$use_dashboard && $max_workers <= 1 ) ) {
-        my $stop_sig = '';
+        my $stop_sig    = '';
+        my $should_stop = sub { length($stop_sig) ? 1 : 0 };
 
-        # DEFENSIVE: Signal handler sets a lexical flag only and preserves
-        # ($!, $?) so JSON/tempfile writes never run re-entrantly in a signal.
+        # DEFENSIVE: Signal handler sets a lexical flag only (preserving the
+        # first signal via ||=) and localizes ($!, $?) so JSON/tempfile writes
+        # never execute re-entrantly inside an asynchronous signal handler.
         my $sig_flag = sub {
             local ( $!, $? );
-            $stop_sig = $_[0] || 'INT';
+            $stop_sig ||= ( $_[0] || 'INT' );
         };
         local @SIG{@trap_sigs} = ($sig_flag) x scalar(@trap_sigs);    # Slice
 
@@ -1870,7 +1999,17 @@ sub download_batch {
             make_path( dirname( $item->{dest} ) );
             my $prev_rec = $verified_ledger{ $item->{dest} };
             my $rc =
-              download_and_verify( $item, undef, undef, \%verified_ledger );
+              download_and_verify( $item, undef, undef, \%verified_ledger,
+                $should_stop );
+            if (   !$IS_WIN
+                && !length($stop_sig)
+                && ( $rc == 130 || $rc == 143 || $rc == 129 ) )
+            {
+                $stop_sig =
+                    $rc == 130 ? 'INT'
+                  : $rc == 129 ? 'HUP'
+                  :              'TERM';
+            }
             if (
                    $rc == 0
                 && $verified_ledger{ $item->{dest} }
@@ -2034,7 +2173,7 @@ sub download_batch {
     };
     my $sig_flag = sub {
         local ( $!, $? );
-        $stop_sig = $_[0] || 'INT';
+        $stop_sig ||= ( $_[0] || 'INT' );
     };
     local @SIG{@trap_sigs} = ($sig_flag) x scalar(@trap_sigs);
 
@@ -3547,10 +3686,11 @@ C<STDERR>).
 
 =item Exit status C<130> / C<143>
 
-Interrupted by C<SIGINT> (C<Ctrl-C>, exit C<130>) or C<SIGTERM>/C<SIGHUP>
-(exit C<143>). All active workers and C<curl> children are terminated cleanly,
-C<.verified_hashes.json> is flushed atomically, and C<.part> files are
-preserved for C<--resume>.
+Interrupted by C<SIGINT> (C<Ctrl-C>, exit C<130>) or
+C<SIGTERM>/C<SIGHUP>/C<SIGBREAK> (exit C<143>). All active workers and C<curl>
+children (both POSIX process groups and asynchronous Windows C<P_NOWAIT>
+spawns) are terminated cleanly, C<.verified_hashes.json> is flushed
+atomically, and C<.part> files are preserved for C<--resume>.
 
 =item C<ERROR: Another setup_ai.pl instance (PID ...) is already writing to '...'.>
 
