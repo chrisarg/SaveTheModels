@@ -1,0 +1,852 @@
+# ==============================================================================
+# Global Download & Hardware Policy
+# ==============================================================================
+defaults:
+  # Match all GGUF files in each repo (mmproj is handled separately)
+  quant_regex: '(?i)\.gguf$'
+  # Uncomment to skip raw 16-bit weights and save ~40% disk space:
+  # exclude_regex: '(?i)(?:bf16|f16)(?:-\d+-of-\d+)?\.gguf$'
+  exclude_regex: ''
+
+# ==============================================================================
+# C/C++ Infrastructure (Edit CMAKE_CUDA_ARCHITECTURES when upgrading GPUs)
+# Titan V = 70 | RTX 30xx = 86 | RTX 40xx = 89 | RTX 50xx = 120
+# ==============================================================================
+infra:
+  - name: llama.cpp
+    repo: https://github.com/ggml-org/llama.cpp.git
+    recursive: 0
+    cmake:
+      - -DGGML_CUDA=ON
+      - -DGGML_VULKAN=ON
+      - -DCMAKE_CUDA_ARCHITECTURES=70
+      - -DLLAMA_CURL=ON
+      - -DCMAKE_BUILD_TYPE=Release
+    targets:
+      - llama-server
+      - llama-cli
+
+  - name: whisper.cpp
+    repo: https://github.com/ggml-org/whisper.cpp.git
+    recursive: 0
+    cmake:
+      - -DGGML_CUDA=ON
+      - -DCMAKE_CUDA_ARCHITECTURES=70
+      - -DCMAKE_BUILD_TYPE=Release
+    targets: []
+
+  - name: stable-diffusion.cpp
+    repo: https://github.com/leejet/stable-diffusion.cpp.git
+    recursive: 1
+    cmake:
+      - -DSD_VULKAN=ON
+      - -DCMAKE_BUILD_TYPE=Release
+    targets: []
+
+# ==============================================================================
+# Python Venv (cu126 + PyTorch 2.14 is the last prebuilt wheel for Volta sm_70)
+# ==============================================================================
+python:
+  index_url: https://download.pytorch.org/whl/cu126
+  torch_pkgs:
+    - torch==2.14.0
+    - torchvision==0.29.0
+    - torchaudio
+  extra_pkgs:
+    - huggingface_hub[cli]
+    - transformers
+    - diffusers
+    - accelerate
+    - safetensors
+    - sentencepiece
+    - protobuf
+    - kokoro>=0.9.2
+    - soundfile
+
+# ==============================================================================
+# Model Catalog (All un-gated)
+# ==============================================================================
+models:
+  # --- sweetspot (9B-14B dense LLMs) ---
+  - id: gemma4-12b
+    tier: sweetspot
+    kind: hf_gguf
+    repo: unsloth/gemma-4-12b-it-GGUF
+    default_quant: '(?i)UD-Q4_K_XL\.gguf$'
+    mmproj: '(?i)mmproj.*\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: qwen3-14b
+    tier: sweetspot
+    kind: hf_gguf
+    repo: unsloth/Qwen3-14B-GGUF
+    default_quant: '(?i)(?:UD-Q4_K_XL|Q4_K_M)\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: phi4-14b
+    tier: sweetspot
+    kind: hf_gguf
+    repo: unsloth/phi-4-GGUF
+    default_quant: '(?i)Q4_K_M\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: qwen25-coder-14b
+    tier: sweetspot
+    kind: hf_gguf
+    repo: bartowski/Qwen2.5-Coder-14B-Instruct-GGUF
+    default_quant: '(?i)Q4_K_M\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: deepseek-r1-14b
+    tier: sweetspot
+    kind: hf_gguf
+    repo: bartowski/DeepSeek-R1-Distill-Qwen-14B-GGUF
+    default_quant: '(?i)Q4_K_M\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: ministral3-14b
+    tier: sweetspot
+    kind: hf_gguf
+    repo: unsloth/Ministral-3-14B-Instruct-2512-GGUF
+    default_quant: '(?i)(?:UD-Q4_K_XL|Q4_K_M)\.gguf$'
+    mmproj: '(?i)mmproj.*\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: qwen35-9b
+    tier: sweetspot
+    kind: hf_gguf
+    repo: unsloth/Qwen3.5-9B-GGUF
+    default_quant: '(?i)(?:Q6_K|UD-Q6_K_XL)\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 32768'
+
+  # --- fast (1B-8B dense LLMs) ---
+  - id: gemma4-e4b
+    tier: fast
+    kind: hf_gguf
+    repo: unsloth/gemma-4-E4B-it-GGUF
+    default_quant: '(?i)UD-Q4_K_XL\.gguf$'
+    mmproj: '(?i)mmproj.*\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 32768'
+
+  - id: qwen3-8b
+    tier: fast
+    kind: hf_gguf
+    repo: unsloth/Qwen3-8B-GGUF
+    default_quant: '(?i)(?:Q6_K|Q4_K_M)\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 32768'
+
+  - id: lfm2-2.6b
+    tier: fast
+    kind: hf_gguf
+    repo: LiquidAI/LFM2-2.6B-GGUF
+    default_quant: '(?i)Q4_K_M\.gguf$'
+    flags: '-ngl 99 -fa on -c 32768'
+
+  # --- moe (20B-30B sparse MoE via llama.cpp) ---
+  - id: gpt-oss-20b
+    tier: moe
+    kind: hf_gguf
+    repo: unsloth/gpt-oss-20b-GGUF
+    default_quant: '(?i)(?:Q4_K_M|MXFP4)\.gguf$'
+    flags: '-ngl 99 -ot ".ffn_.*_exps.=CPU" -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: gemma4-26b-moe
+    tier: moe
+    kind: hf_gguf
+    repo: unsloth/gemma-4-26B-A4B-it-GGUF
+    default_quant: '(?i)(?:UD-Q4_K_XL|Q4_K_M)\.gguf$'
+    mmproj: '(?i)mmproj.*\.gguf$'
+    flags: '-ngl 99 -ot ".ffn_.*_exps.=CPU" -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: qwen3-30b-moe
+    tier: moe
+    kind: hf_gguf
+    repo: unsloth/Qwen3-30B-A3B-GGUF
+    default_quant: '(?i)(?:UD-Q4_K_XL|Q4_K_M)\.gguf$'
+    flags: '-ngl 99 -ot ".ffn_.*_exps.=CPU" -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  # --- strata (Pre-packed .strata MoE weights for Titan V + future 24/32 GB cards) ---
+  - id: qwen4-35b-a3b-strata
+    tier: strata
+    kind: hf_snapshot
+    repo: strata-engine/Qwen4-35B-A3B-Strata
+
+  - id: inkling-2-mini-strata
+    tier: strata
+    kind: hf_snapshot
+    repo: strata-engine/Inkling-2-Mini-Strata
+
+  # --- vision_ocr (GGUF) ---
+  - id: olmocr-2-7b
+    tier: vision_ocr
+    kind: hf_gguf
+    repo: lmstudio-community/olmOCR-2-7B-1025-GGUF
+    default_quant: '(?i)Q4_K_M\.gguf$'
+    mmproj: '(?i)mmproj.*\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  - id: qwen25-vl-7b
+    tier: vision_ocr
+    kind: hf_gguf
+    repo: unsloth/Qwen2.5-VL-7B-Instruct-GGUF
+    default_quant: '(?i)Q4_K_M\.gguf$'
+    mmproj: '(?i)mmproj.*\.gguf$'
+    flags: '-ngl 99 -fa on -ctk q8_0 -ctv q8_0 -c 16384'
+
+  # --- image (FLUX.1 all GGUFs & SDXL) ---
+  - id: flux1-schnell
+    tier: image
+    kind: sd_flux
+    repo: unsloth/FLUX.1-schnell-GGUF
+    default_quant: '(?i)Q4_K_M\.gguf$'
+    vae_url: https://huggingface.co/ffxvs/vae-flux/resolve/main/ae.safetensors
+    clip_l_url: https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors
+    t5xxl_url: https://huggingface.co/city96/t5-v1_1-xxl-encoder-gguf/resolve/main/t5-v1_1-xxl-encoder-Q4_K_M.gguf
+    flags: '--cfg-scale 1.0 --sampling-method euler --steps 4 -H 1024 -W 1024 --clip-on-cpu --vae-tiling'
+
+  - id: sdxl-base
+    tier: image
+    kind: sd_single
+    model_url: https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors
+    filename: sd_xl_base_1.0.safetensors
+    flags: '--cfg-scale 7.0 --sampling-method euler_a --steps 25 -H 1024 -W 1024 --vae-tiling'
+
+  # --- rag (GGUF) ---
+  - id: bge-m3
+    tier: rag
+    kind: hf_gguf
+    repo: ggml-org/bge-m3-Q8_0-GGUF
+    default_quant: '(?i)Q8_0\.gguf$'
+    flags: '-ngl 99 --embeddings --pooling cls'
+
+  - id: bge-reranker-v2-m3
+    tier: rag
+    kind: hf_gguf
+    repo: gpustack/bge-reranker-v2-m3-GGUF
+    default_quant: '(?i)Q8_0\.gguf$'
+    flags: '-ngl 99 --reranking'
+
+  # --- audio (Whisper & GGUF TTS) ---
+  - id: whisper-v3-turbo
+    tier: audio
+    kind: whisper
+    model: large-v3-turbo
+
+  - id: orpheus-tts-3b
+    tier: audio
+    kind: hf_gguf
+    repo: unsloth/orpheus-3b-0.1-ft-GGUF
+    default_quant: '(?i)(?:UD-Q4_K_XL|Q4_K_M)\.gguf$'
+    flags: '-ngl 99 -fa on -c 8192'
+
+  # --- encoders (Python) ---
+  - id: modernbert-large
+    tier: encoders
+    kind: hf_snapshot
+    repo: answerdotai/ModernBERT-large
+
+  - id: modernbert-bio-large
+    tier: encoders
+    kind: hf_snapshot
+    repo: almanach/ModernBERT-bio-large
+
+  - id: biomedbert-large
+    tier: encoders
+    kind: hf_snapshot
+    repo: microsoft/BiomedNLP-BiomedBERT-large-uncased-abstract
+
+  - id: scibert
+    tier: encoders
+    kind: hf_snapshot
+    repo: allenai/scibert_scivocab_uncased
+
+  - id: bert-base-uncased
+    tier: encoders
+    kind: hf_snapshot
+    repo: google-bert/bert-base-uncased
+
+  - id: bert-large-uncased
+    tier: encoders
+    kind: hf_snapshot
+    repo: google-bert/bert-large-uncased
+
+  - id: biobert-v1.1
+    tier: encoders
+    kind: hf_snapshot
+    repo: dmis-lab/biobert-v1.1
+
+  # --- tts_py (Python) ---
+  - id: kokoro-82m
+    tier: tts_py
+    kind: hf_snapshot
+    repo: hexgrad/Kokoro-82M
+
+  - id: f5-tts
+    tier: tts_py
+    kind: hf_snapshot
+    repo: SWivid/F5-TTS
+
+  # --- ocr_py (Python) ---
+  - id: deepseek-ocr
+    tier: ocr_py
+    kind: hf_snapshot
+    repo: deepseek-ai/DeepSeek-OCR
+
+  - id: got-ocr2
+    tier: ocr_py
+    kind: hf_snapshot
+    repo: stepfun-ai/GOT-OCR2_0
+
+  # --- video (Python) ---
+  - id: wan2.1-t2v-1.3b
+    tier: video
+    kind: hf_snapshot
+    repo: Wan-AI/Wan2.1-T2V-1.3B
+
+# Added by scan_hf_models.pl (permissive licenses)
+  # license: apache-2.0
+  - id: "qwen4-35b-a3b-kimi-k3-coding-distilled-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "banyohavlusu23/Qwen4-35B-A3B-Kimi-K3-Coding-Distilled-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen4-35b-a3b-glm-5.2-coding-distilled-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "banyohavlusu23/Qwen4-35B-A3B-GLM-5.2-Coding-Distilled-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen4-35b-a3b-deepseek-v4.1-flash-coding-distilled-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen4-35b-a3b-fable-5-coding-distilled-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.6-35b-a3b-coding-reap50-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "anik-jha/Qwen3.6-35B-A3B-coding-reap50-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.6-35b-a3b-coding-reap25-healed-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "anik-jha/Qwen3.6-35B-A3B-coding-reap25-healed-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "lmf3-1.7b-coding-ultraterminal-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/LMF3-1.7B-Coding-UltraTerminal-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "lmf3-1.7b-coding-ultraterminal-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "KMC15/LMF3-1.7B-Coding-UltraTerminal-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen4-35b-a3b-ja-coding-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "executionakata/Qwen4-35B-A3B-ja-coding-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.8-27b-fable-5-coding-distilled-i1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Qwen3.8-27B-Fable-5-Coding-Distilled-i1-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "sauerkrautlm-moederncolbert-27m-crispembed-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "cstr/SauerkrautLM-MoEdernColBERT-27M-CrispEmbed-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "sauerkrautlm-moederncolbert-115m-crispembed-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "cstr/SauerkrautLM-MoEdernColBERT-115M-CrispEmbed-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "moediet-runs"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "ioxdue/moediet-runs"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "keural-moe-pro-v1.0-i1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Keural-MoE-Pro-v1.0-i1-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "keural-moe-pro-v1.1-i1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Keural-MoE-Pro-v1.1-i1-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.6-35b-v2-moe-ablit-heretic-uncensor-hermes-mtp-vision-ft-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Qwen3.6-35B-v2-MoE-Ablit-Heretic-Uncensor-Hermes-MTP-Vision-FT-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "mixtureofmerges-moe-2x7brp-v8-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/MixtureofMerges-MoE-2x7bRP-v8-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "azrael-ternary-9b"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "moeshawky/Azrael-ternary-9B"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "clover-35b-a3b-preview-mxfp4-moe-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/Clover-35B-A3B-Preview-MXFP4-MoE-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen-moe-stream"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "StanzaAPI/qwen-moe-stream"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "fx-work-1028-mxfp4-moe-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/Fx-Work-1028-MXFP4-MoE-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3-embedding-0.6b-vl"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "moeshawky/qwen3-embedding-0.6b-vl"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "capek0.5-35b-a3b-mxfp4-moe-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/Capek0.5-35B-A3B-MXFP4-MoE-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "holo4-35b-a3b-mxfp4-moe-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/Holo4-35B-A3B-MXFP4-MoE-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "logics-swe-qwen3.6-35b-a3b-mxfp4-moe-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/Logics-SWE-Qwen3.6-35B-A3B-MXFP4-MoE-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "apex-35b-v1.0-mxfp4-moe-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/Apex-35B-V1.0-MXFP4-MoE-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "flint-mxfp4-moe-40b-a2.5b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/flint-MXFP4-MoE-40B-A2.5B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "ornith-1.5-122b-mxfp4-moe-mtp-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/Ornith-1.5-122B-MXFP4-MoE-MTP-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "sage-a1.5-mxfp4-moe-mtp-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "prithivMLmods/Sage-A1.5-MXFP4-MoE-MTP-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwopus-moe-35b-a3b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Qwopus-MoE-35B-A3B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "bitnet-ternary-moe-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "bong-water-water-bong/bitnet-ternary-moe-gguf"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "llama3.1-moe-4x8b-gated-iq-multi-tier-deep-reasoning-32b-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Llama3.1-MOE-4X8B-Gated-IQ-Multi-Tier-Deep-Reasoning-32B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llama.cpp-clover-moe"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "IsValorum/llama.cpp-clover-moe"
+
+  # license: apache-2.0
+  - id: "l3.1-moe-6x8b-dark-reasoning-dantes-peak-horror-r1-uncensored-36b-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Jaedwards1986/L3.1-MOE-6X8B-Dark-Reasoning-Dantes-Peak-HORROR-R1-Uncensored-36B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "sauerkrautlm-moederncolbert-1.5m-crispembed-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "cstr/SauerkrautLM-MoEdernColBERT-1.5M-CrispEmbed-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.5-0.8b-moe-a0.6b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "bayliner1980/Qwen3.5-0.8B-MoE-A0.6B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.5-0.8b-moe-a0.6b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "bayliner1980/Qwen3.5-0.8B-MoE-A0.6B"
+
+  # license: apache-2.0
+  - id: "carnice-qwen3.6-moe-35b-a3b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Carnice-Qwen3.6-MoE-35B-A3B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "moe-expert-datainfra-4b"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "h3rb3rn/moe-expert-datainfra-4b"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "nanbeige4.3-33b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "moeshawky/Nanbeige4.3-33B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen35b-a4b-moexpmixedquant"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "vagrillo/Qwen35B-A4B-MOExpMixedQuant"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "moemoe-3x7b-bf16-v2-i1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/MOEmoe-3x7B-BF16-v2-i1-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "moemoe-3x7b-bf16-v2-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/MOEmoe-3x7B-BF16-v2-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "sauerkrautlm-moederncolbert-115m-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "VAGOsolutions/SauerkrautLM-MoEdernColBERT-115M-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "sauerkrautlm-moederncolbert-27m-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "VAGOsolutions/SauerkrautLM-MoEdernColBERT-27M-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "sauerkrautlm-moederncolbert-1.5m-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "VAGOsolutions/SauerkrautLM-MoEdernColBERT-1.5M-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3-0.6b-moe-a0.5b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "bayliner1980/Qwen3-0.6B-MoE-A0.5B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "tinybrainbot-360m-a75m-v4.1-moe-instruct"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "nkthebass/tinybrainbot-360m-a75m-v4.1-moe-instruct"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3-vl-reranker-8b-q8_0-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "moeshawky/Qwen3-VL-Reranker-8B-Q8_0-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "azno-omni-moe-5x7b"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "AdminZenic/Azno-Omni-MoE-5x7B"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "loggenix-moe-0.12b-a0.08b-e5-lr5e4-b4-3060-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/loggenix-moe-0.12B-A0.08B-e5-lr5e4-b4-3060-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "aquif-3-moe-17b-a2.8b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/aquif-3-moe-17b-a2.8b-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.6-moe-frontier-cpu"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mohommed/qwen3.6-MoE-frontier-cpu"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "carnice-moe-35b-a3b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Carnice-MoE-35B-A3B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "tinybrainbot-360m-a75m-v4.1-moe-base"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "nkthebass/tinybrainbot-360m-a75m-v4.1-moe-base"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "clef-omni-apex"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "moeshawky/clef-omni-apex"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "tinybrainbot-360m-a75m-v4.1-moe-base-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/tinybrainbot-360m-a75m-v4.1-moe-base-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "idun-5-moe-sdk-gguf"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Qapdex/Idun-5-MoE-sdk-GGUF"
+
+  # license: apache-2.0
+  - id: "qwen2.5-1.5b-moe-a0.9b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "bayliner1980/Qwen2.5-1.5B-MoE-A0.9B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen2.5-0.5b-moe-a0.3b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "bayliner1980/Qwen2.5-0.5B-MoE-A0.3B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "moeme-27b"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "bwn2000/moeme-27b"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "tinybrainbot-61m-a10m-v4.1-moe-base"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "nkthebass/tinybrainbot-61m-a10m-v4.1-moe-base"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "keural-moe-pro-v1.0-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Keural-MoE-Pro-v1.0-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "keural-moe-pro-v1.1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Keural-MoE-Pro-v1.1-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.8-whittle-moe-27b-a17.8b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Qwen3.8-Whittle-MoE-27B-A17.8B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "mistral-2x24b-moe-power-devstral-magistral-reasoning-ultimate-44b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Mistral-2x24B-MOE-Power-Devstral-Magistral-Reasoning-Ultimate-44B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.6-35b-a3b-moegraded"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "E-stick/Qwen3.6-35B-A3B-MoEGraded"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "whittle-next-moe-test"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "logic65/whittle-next-moe-test"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.8-whittle-moe-27b-a17.8b-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "logic65/Qwen3.8-Whittle-MoE-27B-A17.8B-GGUF"
+    default_quant: "Q4_K_M"
+    flags: "-ngl 99 -fa on"
+
