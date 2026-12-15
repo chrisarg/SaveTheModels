@@ -2,26 +2,35 @@
 
 OS-agnostic, table-driven Perl automation (`setup_ai.pl`), a Hugging Face discovery and audit companion (`scan_hf_models.pl`), and a single YAML catalog (`ai_config.yaml`) to discover permissively licensed models, build C/C++ inference engines (`llama.cpp`, `whisper.cpp`, `stable-diffusion.cpp`), provision a Python `venv`, download and SHA256-verify model weights, and generate a unified launcher (`run_model.pl`) across **Linux, macOS, BSD, and Windows**.
 
-All hardware targets, compiler flags, Python wheel URLs, and model definitions live in `ai_config.yaml`. You adapt the stack to older or newer GPUs—or expand the catalog with newly discovered Hugging Face repositories—by updating the YAML rather than editing the Perl scripts.
+All hardware targets, compiler flags, Python wheel URLs, and model definitions live in `ai_config.yaml`. You adapt the stack to older or newer GPUs, or expand the catalog with newly discovered Hugging Face repositories, by updating the YAML rather than editing the Perl scripts.
 
 * **`ai_config.yaml`** — Central configuration for CMake GPU targets, Python packages, and model tiers.
 * **`scan_hf_models.pl`** — Scans Hugging Face for new, permissively licensed models missing from `ai_config.yaml`, previews candidate YAML entries (`--dry-run`), and checks cataloged repositories for upstream file changes.
-* **`setup_ai.pl`** — Compiles inference engines, provisions the Python `venv`, downloads and SHA256-verifies weights, and generates the launcher.
-* **`run_model.pl`** — Auto-generated unified launcher for running installed LLMs, vision/OCR models, image generators, and Python snapshots.
+* **`setup_ai.pl`** — Compiles inference engines, provisions the Python `venv`, downloads and SHA256-verifies weights, and generates the launcher. Stage 1 (C/C++ builds) and Stage 2 (Python `venv`) are **non-fatal** by default: if build tools or Python are missing or fail, `setup_ai.pl` warns, skips generating `run_model.pl`, and still downloads and verifies model weights.
+* **`run_model.pl`** — Auto-generated unified launcher for running installed LLMs, vision/OCR models, image generators, and Python snapshots (generated only when environment setup succeeds or an existing runtime is present).
 
 ## Why SaveTheModels Exists
 
-**SaveTheModels** was written to ensure that anyone can reliably discover, download, cryptographically verify, and run open-weight AI models on their own hardware amidst an accelerating wave of regulatory capture aimed at severely restricting public access to open weights. History has seen this playbook before: in the 1990s "Crypto Wars," governments and entrenched interests sought to classify open cryptographic software as restricted munitions—an effort ultimately pushed back when courts and civil-liberties advocates established that source code and mathematical algorithms are protected expression. Open model weights and local inference engines occupy that same frontier today: **the freedom to compute—to inspect, share, verify, and execute mathematical weights on machines you control—is freedom of speech and freedom of inquiry.** It is my sincere hope that the code in **SaveTheModels** proves helpful to researchers, builders, and curious minds everywhere who want to preserve open weights and experiment with local AI on their own terms.
+**SaveTheModels** was written to ensure that anyone can reliably discover, download, cryptographically verify, and run open-weight AI models on their own hardware amidst an accelerating wave of regulatory capture aimed at severely restricting public access to open weight Large Language Models (LLMs). History has seen this playbook before: in the 1990s "Crypto Wars," governments and entrenched interests sought to classify open cryptographic software as restricted munitions—an effort ultimately pushed back when courts and civil-liberties advocates established that source code and mathematical algorithms are protected expression. Open model weights and local inference engines occupy that same frontier today: **the freedom to compute—to inspect, share, verify, and execute mathematical weights on machines you control—is freedom of speech and freedom of inquiry.** It is my sincere hope that the code in **SaveTheModels** proves helpful to researchers, builders, and curious minds everywhere who want to preserve open weight LLMs and experiment with local AI on their own terms and  on their own hardware.
 
 ---
 
 ## 1. Prerequisites
 
-Both `setup_ai.pl` and `scan_hf_models.pl` rely only on core Perl modules plus `YAML::Tiny` and `curl` (along with `git`, `cmake`, a C/C++ compiler, and Python 3 when building engines and provisioning a `venv`).
+Prerequisites split into two tiers depending on whether you only want to **archive/download and SHA256-verify model weights** or also **compile local engines and run models**:
+
+* **Minimum required (discovery, weights-only downloading & SHA256 verification):** `perl` (core modules), `YAML::Tiny`, and `curl`. With only these three tools—and **no** compiler, GPU SDK, or Python installed—both `scan_hf_models.pl` and `setup_ai.pl` can discover, download, resume, and cryptographically verify all model weights (including `hf_snapshot` and `whisper` models).
+* **Optional — required only for local execution (`run_model.pl`):** `git`, `cmake`, a C/C++ build toolchain, GPU SDKs (CUDA / Vulkan / Metal / ROCm), `python3` / `python3-venv`, and `espeak-ng` (for Kokoro TTS). If any optional prerequisite is missing or fails during Stage 1 (C/C++ builds) or Stage 2 (Python `venv`), `setup_ai.pl` treats it as **non-fatal**, skips generating `run_model.pl`, continues downloading and verifying model weights, and exits with status `1` to flag the incomplete environment (pass `--skip-build --skip-python` for a clean exit `0` weights-only run, or `--fail-fast` to abort immediately).
 
 ### Linux (Ubuntu/Debian) & BSD
 
-Install the build toolchain, Perl YAML parser, Vulkan headers/drivers, and Python `venv` support:
+For **weights-only archival**, install just the minimal set:
+
+```bash
+sudo apt-get update && sudo apt-get install -y perl libyaml-tiny-perl curl
+```
+
+For **full local builds and execution**, also install the build toolchain, Vulkan headers/drivers, and Python `venv` support:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y \
@@ -30,7 +39,7 @@ sudo apt-get update && sudo apt-get install -y \
     python3-venv espeak-ng
 ```
 
-*(On other Linux distributions or BSD, install the equivalent `perl`, `YAML::Tiny` via your package manager or `cpan YAML::Tiny`, `git`, `cmake`, C/C++ toolchain, `curl`, `python3`, `espeak-ng`, and optional Vulkan/CUDA SDKs.)*
+*(On other Linux distributions or BSD, install `perl`, `YAML::Tiny` via your package manager or `cpan YAML::Tiny`, and `curl` for weights-only downloads; add `git`, `cmake`, a C/C++ toolchain, `python3`, `espeak-ng`, and optional Vulkan/CUDA SDKs for local builds.)*
 
 Make the setup and model scan scripts executable on POSIX systems:
 
@@ -40,7 +49,7 @@ chmod +x setup_ai.pl scan_hf_models.pl
 
 ### macOS (Apple Silicon & Intel)
 
-Install Xcode Command Line Tools, Homebrew build tools, and `YAML::Tiny` (`perl` and `curl` ship with macOS):
+`perl` and `curl` ship with macOS. For **weights-only archival**, only `YAML::Tiny` is needed (`brew install cpanminus && cpanm YAML::Tiny`). For **full local builds and execution**, also install Xcode Command Line Tools and Homebrew build tools:
 
 ```bash
 xcode-select --install
@@ -51,12 +60,13 @@ chmod +x setup_ai.pl scan_hf_models.pl
 
 ### Windows (10/11)
 
-1. Install **Strawberry Perl** (includes `perl` and `cpanm`), then run `cpanm YAML::Tiny`.
-2. Install **Git for Windows**, **CMake**, **Python 3** (`python.exe`), and **Visual Studio Build Tools** (*Desktop development with C++*) or **Ninja**. (`curl.exe` is built into Windows 10/11.)
-3. Install the **NVIDIA CUDA Toolkit** and/or **LunarG Vulkan SDK** if compiling GPU backends.
+1. *(Required for all modes)* Install **Strawberry Perl** (includes `perl` and `cpanm`), then run `cpanm YAML::Tiny`. (`curl.exe` is built into Windows 10/11.)
+2. *(Optional — local builds & `run_model.pl` only)* Install **Git for Windows**, **CMake**, **Python 3** (`python.exe`), and **Visual Studio Build Tools** (*Desktop development with C++*) or **Ninja**.
+3. *(Optional — GPU builds only)* Install the **NVIDIA CUDA Toolkit** and/or **LunarG Vulkan SDK**.
 4. Invoke the scripts with `perl` (e.g., `perl setup_ai.pl ...`, `perl scan_hf_models.pl ...`, and `perl C:\Users\<you>\local-ai\run_model.pl ...`).
 
-### GPU Toolkit Requirements
+### GPU Toolkit Requirements *(Optional — Local Engine Builds Only)*
+
 * **Older NVIDIA GPUs (Maxwell `sm_50`, Pascal `sm_61`, Volta `sm_70` e.g. Titan V / V100):** Install **CUDA 12.6** (do not use CUDA 12.8+ or CUDA 13+, which drop Volta/Pascal support in PyTorch wheels).
 * **Modern NVIDIA GPUs (Turing `sm_75` through Ada `sm_89` / Hopper `sm_90`):** Install **CUDA 12.8+** or **CUDA 13.0**.
 * **Blackwell NVIDIA GPUs (RTX 50xx `sm_120`, B100/B200 `sm_100`):** Requires **CUDA 12.8+** (or CUDA 13.0) and matching PyTorch `cu128`/`cu130` wheels.
@@ -67,7 +77,7 @@ chmod +x setup_ai.pl scan_hf_models.pl
 
 ## 2. Adapting `ai_config.yaml` for Older vs. Newer GPUs
 
-The shipped `ai_config.yaml` defaults to an older **12 GB NVIDIA Titan V (`sm_70`)** paired with a Vulkan backend for `stable-diffusion.cpp` and multi-GPU Vulkan fallback in `llama.cpp`. Use the table and recipes below to configure any GPU generation.
+The shipped `ai_config.yaml` defaults to an older **12 GB NVIDIA Titan V (`sm_70`)** paired with a Vulkan backend for `stable-diffusion.cpp` and multi-GPU Vulkan fallback in `llama.cpp`. This is the hardware I use, which for the most part is reserved for accelerating statistical models (not LLMs) with `OpenMP`: a high `FP64` card is sufficient for my purposes (and for the very small LLMs I use). Use the table and recipes below to configure any GPU generation (but note that I can only vouch for `sm_70`).
 
 ### GPU Architecture Matrix
 
@@ -203,6 +213,7 @@ After changing `infra` flags in `ai_config.yaml`, rebuild the C/C++ engines with
 ### Runtime Engine Flags Used in `ai_config.yaml`
 
 #### `llama-server` Flags (`hf_gguf` models)
+
 | Flag | Meaning |
 | :--- | :--- |
 | `-ngl 99` | Offload up to 99 transformer layers to GPU (effectively all layers for standard models). |
@@ -214,6 +225,7 @@ After changing `infra` flags in `ai_config.yaml`, rebuild the C/C++ engines with
 | `--reranking` | Serve document reranking scores via the `/v1/rerank` endpoint (e.g., `bge-reranker-v2-m3`). |
 
 #### `sd-cli` Flags (`sd_flux` / `sd_single` models)
+
 | Flag | Meaning |
 | :--- | :--- |
 | `--cfg-scale N` | Classifier-Free Guidance scale (`1.0` for distilled FLUX.1-schnell, `7.0` for SDXL). |
@@ -245,18 +257,21 @@ Run `./setup_ai.pl --help` (or `perl setup_ai.pl --help` on Windows) at any time
 | `--verify-only` | off | Audits already-downloaded `hf_gguf`, `hf_snapshot`, and `sd_flux` files (plus `mmproj`) for the selected tiers/models against Hugging Face `lfs.oid` SHA256 hashes (or byte sizes for non-LFS files) without building or downloading. It always performs a full on-disk SHA256 read (bypassing `.verified_hashes.json`), making it the dedicated deep integrity audit for detecting silent storage corruption. Reports `PASS`, `FAIL`, `MISSING`, or `NO_HASH` and exits with status `1` if any file fails or is missing. |
 | `--dry-run-size` | off | Queries exact file counts and byte totals via the Hugging Face API and HTTP `HEAD` requests for the selected tiers/models, prints a breakdown table + total GB/TB, and exits without writing to disk. |
 | `--list` | off | Prints a formatted table (`ID`, `TIER`, `KIND`, `SOURCE`) of all selected models from `ai_config.yaml` and exits. |
-| `--skip-build` | off | Skips Stage 1 (cloning/pulling and compiling `llama.cpp`, `whisper.cpp`, and `stable-diffusion.cpp`). |
-| `--skip-python` | off | Skips Stage 2 (creating/updating `<--dir>/venv` and installing PyTorch/Python packages). |
-| `--skip-models` | off | Skips Stage 3 (downloading weights). If `<--dir>/run_model.pl` already exists, it is preserved rather than overwritten. |
-| `--resume` | off | Safe recovery mode: skips already-built C/C++ engines and an already-provisioned Python `venv` without deleting them, resumes partial `.part` downloads, and merges completed models into `run_model.pl`. Already-verified files are fast-skipped via `<--models-dir>/.verified_hashes.json` rather than re-hashed on every resume. |
+| `--skip-build` | off | Skips Stage 1 (cloning/pulling and compiling `llama.cpp`, `whisper.cpp`, and `stable-diffusion.cpp`) without checking or warning on missing `git`/`cmake`/`nvcc`. Combine with `--skip-python` for a clean weights-only download. |
+| `--skip-python` | off | Skips Stage 2 (creating/updating `<--dir>/venv` and installing PyTorch/Python packages) without checking or warning on missing Python 3. All weights (including `hf_snapshot`) still download via `curl`. |
+| `--skip-models` | off | Skips Stage 3 (downloading weights). If `<--dir>/run_model.pl` already exists, it is preserved rather than overwritten; if it was previously withheld due to a failed environment stage, re-running with `--resume --skip-models` after fixing the environment generates `run_model.pl` from `.installed_catalog.json`. |
+| `--resume` | off | Safe recovery mode: skips already-built C/C++ engines and an already-provisioned Python `venv` without deleting them, retries any previously failed environment stages, resumes partial `.part` downloads, and generates/updates `run_model.pl` once environment stages succeed. Already-verified files are fast-skipped via `<--models-dir>/.verified_hashes.json` rather than re-hashed on every resume. |
 | `--retries N` | `5` | Maximum *inline* retry attempts with exponential backoff (capped at 60s) per HF API request or file download. |
 | `--retry-passes N` | `2` | Number of automatic end-of-batch retry passes for any files or HF API resolutions that failed during the main batch (set `0` to disable). Runs at max 2 workers. |
 | `--retry-wait SEC` | `30` | Cooldown wait in seconds before starting each end-of-batch retry pass. |
 | `--timeout SEC` | `120` | Stall/request timeout in seconds applied to `curl` (`--speed-time` / API `--max-time`; values below `10` clamp to `10`). |
-| `--fail-fast` | off | Abort immediately on the first failed model/file instead of continuing through remaining models and end-of-batch retry passes. |
+| `--fail-fast` | off | Abort immediately on the first failed **environment stage (Stage 1/2)** or **model/file (Stage 3)** instead of treating Stage 1/2 as non-fatal and continuing through remaining stages and end-of-batch retry passes. |
 | `-h`, `--help` | off | Displays full CLI documentation and exits. |
 
+> **Non-fatal environment setup & exit status:** By default (without `--fail-fast`), if Stage 1 (C/C++ build tools or compilation) or Stage 2 (Python 3 or `pip`) fails, `setup_ai.pl` logs a warning, **proceeds to Stage 3 to download and SHA256-verify model weights**, updates `<--dir>/.installed_catalog.json`, **does not generate (or invoke) `run_model.pl`**, and exits with status `1` so scripts know environment setup was incomplete. Passing `--skip-build --skip-python` performs a clean weights-only download with exit status `0` (and skips generating `run_model.pl` if no built engines or Python `venv` exist).
+
 ### Environment Variables for `setup_ai.pl`
+
 * **`HF_TOKEN`**: Optional Hugging Face access token (`export HF_TOKEN=hf_...` on POSIX, `$env:HF_TOKEN="hf_..."` in PowerShell, or `set HF_TOKEN=hf_...` in `cmd.exe`). Passed as an `Authorization: Bearer` header to Hugging Face API queries and `curl` downloads—required for gated repositories and helpful for avoiding anonymous rate limits.
 
 ### Common Workflows
@@ -266,31 +281,43 @@ Run `./setup_ai.pl --help` (or `perl setup_ai.pl --help` on Windows) at any time
 ./setup_ai.pl --config ai_config.yaml --list
 ./setup_ai.pl --config ai_config.yaml --tiers sweetspot,encoders --dry-run-size
 
-# 2. Full initial build + parallel download (binaries on NVMe, weights on bulk storage):
+# 2. Weights-only archival download (requires only perl, YAML::Tiny, and curl — no compiler, GPU SDK, or Python):
+./setup_ai.pl --config ai_config.yaml \
+    --models-dir /mnt/storage/ai-models \
+    --skip-build --skip-python \
+    --parallel 4
+
+# 3. Full initial build + parallel download (binaries on NVMe, weights on bulk storage):
 ./setup_ai.pl --config ai_config.yaml \
     --dir ~/local-ai \
     --models-dir /mnt/storage/ai-models \
     --jobs 8 \
     --parallel 4
 
-# 3. Rebuild only the C/C++ engines (e.g., after changing CUDA/Vulkan flags):
+# 4. Rebuild only the C/C++ engines (e.g., after changing CUDA/Vulkan flags):
 ./setup_ai.pl --config ai_config.yaml --dir ~/local-ai --skip-python --skip-models --jobs 8
 
-# 4. Pull specific tiers or models later (skipping C++ rebuild and venv setup):
+# 5. Pull specific tiers or models later (skipping C++ rebuild and venv setup):
 ./setup_ai.pl --config ai_config.yaml --models-dir /mnt/storage/ai-models \
     --skip-build --skip-python --tiers encoders,rag --parallel 4
 
-# 5. Audit local weights against Hugging Face SHA256 checksums / sizes without downloading:
+# 6. Finish environment setup and generate run_model.pl later (without re-downloading weights):
+./setup_ai.pl --config ai_config.yaml --dir ~/local-ai --models-dir /mnt/storage/ai-models \
+    --resume --skip-models
+
+# 7. Audit local weights against Hugging Face SHA256 checksums / sizes without downloading:
 ./setup_ai.pl --config ai_config.yaml --models-dir /mnt/storage/ai-models --verify-only
 ```
 
-> **Note on incremental downloads:** `setup_ai.pl` tracks installed models in `<--dir>/.installed_catalog.json`, so adding a new tier or retrying specific `--models` automatically merges them into `run_model.pl` while keeping previously installed models (and pruning any whose files were removed from disk). When `--skip-models` is set, an existing `run_model.pl` is left untouched.
+> **Note on incremental downloads:** `setup_ai.pl` tracks installed models in `<--dir>/.installed_catalog.json`, so adding a new tier or retrying specific `--models` automatically merges them into `run_model.pl` (once environment stages succeed or an existing runtime is present) while keeping previously installed models and pruning any whose files were removed from disk. When `--skip-models` is set, an existing `run_model.pl` is left untouched; if `run_model.pl` was previously withheld due to an environment failure, running `--resume --skip-models` after fixing the environment generates it from `.installed_catalog.json`.
 
 ---
 
 ## 5. `run_model.pl` Command Parameters
 
 `setup_ai.pl` generates `<--dir>/run_model.pl` wired to your compiled binaries, Python `venv`, and model paths (replacing the process via `exec()` on POSIX and running synchronously in the foreground via `system()` on Windows). Run `~/local-ai/run_model.pl --help` (or `perl C:\Users\<you>\local-ai\run_model.pl --help` on Windows) to see all options and installed models.
+
+> **When `run_model.pl` is withheld:** `setup_ai.pl` does **not** generate (or invoke) `run_model.pl` if Stage 1 (C/C++ build) or Stage 2 (Python `venv`) fails, or during a `--skip-build --skip-python` weights-only run on a machine with no built engines or Python `venv`. Downloaded weights are still recorded in `<--dir>/.installed_catalog.json`, and running `setup_ai.pl --resume --skip-models` after installing/fixing the build and Python environments generates `run_model.pl` automatically.
 
 ### Parameter Reference
 
@@ -339,6 +366,7 @@ CUDA_VISIBLE_DEVICES=0 ~/local-ai/run_model.pl sdxl-base "vintage oscilloscope s
 * **Atomic `.part` staging:** Files download to `<file>.part`, verify exact byte size + SHA256, and only rename to the final filename on success.
 * **Automatic end-of-batch retry passes:** Failed items automatically cool down (`--retry-wait`) and retry (`--retry-passes`) at reduced concurrency.
 * **Concurrency & interrupt safety:** `<--models-dir>/.setup_ai.lock` blocks overlapping runs, and `Ctrl-C` / `SIGTERM` cleanly terminates POSIX worker process groups (including `curl` children) and Windows console jobs while preserving `.part` files for `--resume`.
+* **Non-fatal environment failures:** Missing `git`/`cmake`/`nvcc`/Python 3 or failed C++ compilation / `pip` installs will not block Stage 3 weight downloads (unless `--fail-fast` is set). Downloaded weights are verified and recorded in `<--dir>/.installed_catalog.json`, `run_model.pl` is withheld, and `setup_ai.pl` exits with status `1` along with a `--resume --skip-models` command to finish environment setup and generate `run_model.pl` once the toolchain issue is resolved.
 * **Resuming after an interrupted run:** Re-run with `--resume`. Already-built C/C++ engines and the Python `venv` are skipped, completed files pass verification and are skipped, partial `.part` downloads resume in place, and previously installed models are preserved in `<--dir>/.installed_catalog.json` when regenerating `run_model.pl`.
 * **Cached SHA256 ledger:** `<--models-dir>/.verified_hashes.json` stores the `stat` fingerprint (`size`, `mtime`, `ctime`, `ino`) and expected `lfs.oid` of each downloaded model file. It flushes automatically every ~30s, on batch completion, and on `Ctrl-C` / `SIGTERM` / `SIGHUP` so `--resume` fast-skips already-verified files whenever nothing has changed. Deleting it forces a fresh full re-hash on the next run.
 

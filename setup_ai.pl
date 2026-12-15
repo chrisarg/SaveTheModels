@@ -135,6 +135,11 @@ whisper.cpp, stable-diffusion.cpp), provisions a Python venv, downloads and
 SHA256-verifies model weights (including hf_snapshot repos via resumable curl
 with .part atomic staging), and generates the run_model.pl launcher.
 
+Stage 1 (C/C++ engine builds) and Stage 2 (Python venv provisioning) are
+non-fatal by default: if build tools or Python are missing or fail, setup_ai.pl
+warns, skips generating run_model.pl, still downloads and verifies model
+weights, and exits with status 1 (unless --fail-fast is set).
+
 Configuration & Paths:
   --config FILE       Path to YAML configuration file (default: ai_config.yaml).
   --dir PATH          Base install directory for compiled engines, Python venv,
@@ -178,8 +183,9 @@ Build, Download & Resilience Controls:
                       pass (default: 30).
   --timeout SEC       Transfer/stall timeout in seconds for curl (--speed-time
                       / API --max-time) (default: 120).
-  --fail-fast         Abort immediately on the first failed model/file instead
-                      of continuing through remaining models and retry passes.
+  --fail-fast         Abort immediately on the first failed environment stage
+                      (C/C++ build or Python venv) or failed model/file instead
+                      of continuing through remaining stages and retry passes.
   --verify            Enable SHA256 checksum verification against HF lfs.oid
                       during downloads (default: enabled). Caches verified
                       stat+SHA256 records in <--models-dir>/.verified_hashes.json
@@ -190,10 +196,16 @@ Recovery & Stage Skipping:
   --resume            Safe recovery mode: skips already-built C/C++ engines and
                       an already-provisioned Python venv without deleting them,
                       fast-skips cached verified files, resumes incomplete .part
-                      downloads, and updates launcher.
-  --skip-build        Skip cloning/updating and compiling C/C++ infra repos.
-  --skip-python       Skip creating/updating the Python venv and pip installs.
-  --skip-models       Skip downloading model weights (preserves run_model.pl).
+                      downloads, and generates/updates run_model.pl once
+                      environment stages succeed.
+  --skip-build        Skip cloning/updating and compiling C/C++ infra repos
+                      (no warnings if git/cmake/nvcc are absent).
+  --skip-python       Skip creating/updating the Python venv and pip installs
+                      (no warnings if Python 3 is absent; hf_snapshot downloads
+                      still run via curl).
+  --skip-models       Skip downloading model weights (preserves an existing
+                      run_model.pl, or generates it from .installed_catalog.json
+                      once environment stages succeed).
   -h, --help          Show this help message and exit.
 
 Environment Variables:
@@ -205,12 +217,21 @@ Examples:
   ./setup_ai.pl --list
   ./setup_ai.pl --tiers sweetspot,encoders --dry-run-size
 
+  # Download and SHA256-verify model weights only (requires only perl, YAML::Tiny, curl):
+  ./setup_ai.pl --models-dir /mnt/storage/ai-models \
+      --skip-build --skip-python --parallel 4
+
   # Full build (NVMe) + parallel download with live progress bars:
   ./setup_ai.pl --dir ~/local-ai --models-dir /mnt/storage/ai-models --parallel 4
 
   # Recover after an interrupted run without rebuilding engines or venv:
   ./setup_ai.pl --dir ~/local-ai --models-dir /mnt/storage/ai-models \
       --resume --parallel 4
+
+  # Finish environment setup and generate run_model.pl after a weights-only or
+  # failed-environment run (without re-downloading weights):
+  ./setup_ai.pl --dir ~/local-ai --models-dir /mnt/storage/ai-models \
+      --resume --skip-models
 
   # Verify integrity of all local Hugging Face weights (GGUF + snapshots):
   ./setup_ai.pl --models-dir /mnt/storage/ai-models --verify-only
@@ -532,7 +553,14 @@ sub is_venv_ready {
 }
 
 sub check_prereqs {
-    my @required;
+    my ($failed_env_ref) = @_;
+    if ( !$skip_models ) {
+        has_tool('curl')
+          or die "ERROR: Required tool 'curl' not found in PATH.\n";
+    }
+
+    my ( $can_build, $can_python ) = ( 1, 1 );
+
     if (
         !$skip_build
         && grep {
@@ -542,21 +570,35 @@ sub check_prereqs {
         } @INFRA
       )
     {
-        push @required, qw(git cmake);
-        push @required, 'nvcc'
+        my @build_tools = qw(git cmake);
+        push @build_tools, 'nvcc'
           if grep { /CUDA/i } map { @{ $_->{cmake} || [] } } @INFRA;
+        my %seen;
+        my @missing =
+          grep { !$seen{$_}++ && !has_tool($_) } @build_tools;
+        if (@missing) {
+            my $msg = 'missing tool(s): ' . join( ', ', @missing );
+            die "ERROR: Required build tool(s) not found in PATH ($msg).\n"
+              if $fail_fast;
+            warn
+"!!  [WARN] Skipping C/C++ engine builds ($msg); continuing to download weights.\n";
+            $failed_env_ref->{'build-prereqs'} = $msg;
+            $can_build = 0;
+        }
     }
-    push @required, 'curl' if !$skip_models;
 
-    my %seen;
-    for my $tool ( grep { !$seen{$_}++ } @required ) {
-        has_tool($tool)
-          or die "ERROR: Required tool '$tool' not found in PATH.\n";
-    }
     if ( !$skip_python && %$py_cfg && ( !$resume || !is_venv_ready() ) ) {
-        find_system_python()
-          or die "ERROR: Required Python 3 interpreter not found in PATH.\n";
+        if ( !find_system_python() ) {
+            my $msg = 'Python 3 interpreter not found in PATH';
+            die "ERROR: Required $msg.\n" if $fail_fast;
+            warn
+"!!  [WARN] Skipping Python venv provisioning ($msg); continuing to download weights.\n";
+            $failed_env_ref->{'python-venv'} = $msg;
+            $can_python = 0;
+        }
     }
+
+    return ( $can_build, $can_python );
 }
 
 sub hf_auth_args {
@@ -1567,10 +1609,11 @@ if ($dry_run_size) {
 # ==============================================================================
 make_path( $base_dir, $models_dir );
 $models_lock_fh = acquire_models_lock($models_dir) unless $skip_models;
-check_prereqs();
+my %failed_env;
+my ( $can_build, $can_python ) = check_prereqs( \%failed_env );
 
-# 1. Build C/C++ Infrastructure from YAML
-if ( !$skip_build ) {
+# 1. Build C/C++ Infrastructure from YAML (non-fatal unless --fail-fast)
+if ( !$skip_build && $can_build ) {
     for my $inf (@INFRA) {
         my $src   = File::Spec->catdir( $base_dir, $inf->{name} );
         my $build = File::Spec->catdir( $src,      'build' );
@@ -1580,57 +1623,79 @@ if ( !$skip_build ) {
             next;
         }
 
-        if ( -d File::Spec->catdir( $src, '.git' ) ) {
-            run_cmd_retry( "git pull $inf->{name}",
-                'git', '-C', $src, 'pull', '--ff-only' );
-            run_cmd_retry( "git submodule $inf->{name}",
-                'git', '-C', $src, 'submodule', 'update', '--init',
-                '--recursive' )
-              if $inf->{recursive};
+        eval {
+            if ( -d File::Spec->catdir( $src, '.git' ) ) {
+                run_cmd_retry( "git pull $inf->{name}",
+                    'git', '-C', $src, 'pull', '--ff-only' );
+                run_cmd_retry( "git submodule $inf->{name}",
+                    'git', '-C', $src, 'submodule', 'update', '--init',
+                    '--recursive' )
+                  if $inf->{recursive};
+            }
+            else {
+                my @clone = ( 'git', 'clone', '--depth', '1' );
+                push @clone, '--recursive' if $inf->{recursive};
+                run_cmd_retry( "git clone $inf->{name}",
+                    @clone, $inf->{repo}, $src );
+            }
+            run_cmd( 'cmake', '-S', $src, '-B', $build,
+                @{ $inf->{cmake} || [] } );
+            my @build_cmd = (
+                'cmake', '--build', $build, '--config', 'Release', '-j', $jobs
+            );
+            push @build_cmd, '--target', @{ $inf->{targets} }
+              if @{ $inf->{targets} || [] };
+            run_cmd(@build_cmd);
+            write_stamp( File::Spec->catfile( $build, '.build_ok' ) );
+        };
+        if ( my $err = $@ ) {
+            chomp $err;
+            warn
+"!!  [ERROR] Engine '$inf->{name}' build failed (non-fatal): $err\n";
+            $failed_env{"engine:$inf->{name}"} = $err;
+            die "ERROR: Aborting (--fail-fast) after engine build failure.\n"
+              if $fail_fast;
         }
-        else {
-            my @clone = ( 'git', 'clone', '--depth', '1' );
-            push @clone, '--recursive' if $inf->{recursive};
-            run_cmd_retry( "git clone $inf->{name}",
-                @clone, $inf->{repo}, $src );
-        }
-        run_cmd( 'cmake', '-S', $src, '-B', $build, @{ $inf->{cmake} || [] } );
-        my @build_cmd =
-          ( 'cmake', '--build', $build, '--config', 'Release', '-j', $jobs );
-        push @build_cmd, '--target', @{ $inf->{targets} }
-          if @{ $inf->{targets} || [] };
-        run_cmd(@build_cmd);
-        write_stamp( File::Spec->catfile( $build, '.build_ok' ) );
     }
 }
 
-# 2. Provision Python Venv from YAML
-if ( !$skip_python && %$py_cfg ) {
+# 2. Provision Python Venv from YAML (non-fatal unless --fail-fast)
+if ( !$skip_python && %$py_cfg && $can_python ) {
     if ( $resume && is_venv_ready() ) {
         print
           "==> [RESUME] Skipping already-provisioned Python venv: $venv_dir\n";
     }
     else {
-        my $vpy = venv_exe('python');
-        if ( !is_exe($vpy) ) {
-            run_cmd( find_system_python() || 'python3',
-                '-m', 'venv', $venv_dir );
-            $vpy = venv_exe('python');
+        eval {
+            my $vpy = venv_exe('python');
+            if ( !is_exe($vpy) ) {
+                run_cmd( find_system_python() || 'python3',
+                    '-m', 'venv', $venv_dir );
+                $vpy = venv_exe('python');
+            }
+            run_cmd_retry( 'pip upgrade',
+                $vpy, '-m', 'pip', 'install', '--upgrade', 'pip' );
+            if ( @{ $py_cfg->{torch_pkgs} || [] } ) {
+                my @cmd =
+                  ( $vpy, '-m', 'pip', 'install', @{ $py_cfg->{torch_pkgs} } );
+                push @cmd, ( '--index-url', $py_cfg->{index_url} )
+                  if $py_cfg->{index_url};
+                run_cmd_retry( 'pip torch', @cmd );
+            }
+            if ( @{ $py_cfg->{extra_pkgs} || [] } ) {
+                run_cmd_retry( 'pip extra',
+                    $vpy, '-m', 'pip', 'install', @{ $py_cfg->{extra_pkgs} } );
+            }
+            write_stamp( File::Spec->catfile( $venv_dir, '.venv_ok' ) );
+        };
+        if ( my $err = $@ ) {
+            chomp $err;
+            warn
+              "!!  [ERROR] Python venv provisioning failed (non-fatal): $err\n";
+            $failed_env{'python-venv'} = $err;
+            die "ERROR: Aborting (--fail-fast) after Python venv failure.\n"
+              if $fail_fast;
         }
-        run_cmd_retry( 'pip upgrade',
-            $vpy, '-m', 'pip', 'install', '--upgrade', 'pip' );
-        if ( @{ $py_cfg->{torch_pkgs} || [] } ) {
-            my @cmd =
-              ( $vpy, '-m', 'pip', 'install', @{ $py_cfg->{torch_pkgs} } );
-            push @cmd, ( '--index-url', $py_cfg->{index_url} )
-              if $py_cfg->{index_url};
-            run_cmd_retry( 'pip torch', @cmd );
-        }
-        if ( @{ $py_cfg->{extra_pkgs} || [] } ) {
-            run_cmd_retry( 'pip extra',
-                $vpy, '-m', 'pip', 'install', @{ $py_cfg->{extra_pkgs} } );
-        }
-        write_stamp( File::Spec->catfile( $venv_dir, '.venv_ok' ) );
     }
 }
 
@@ -1714,24 +1779,44 @@ if ( !$skip_models ) {
     }
 }
 
-# 4. Merge State & Generate Quant-Aware Launcher (run_model.pl)
-my $launcher   = File::Spec->catfile( $base_dir, 'run_model.pl' );
-my $state_file = File::Spec->catfile( $base_dir, '.installed_catalog.json' );
-
-if ( $skip_models && -f $launcher ) {
-    print
-      "\n==> Done. Preserved existing launcher: $launcher (--skip-models)\n";
+# 4. Merge State & Conditionally Generate Quant-Aware Launcher (run_model.pl)
+my $launcher    = File::Spec->catfile( $base_dir, 'run_model.pl' );
+my $state_file  = File::Spec->catfile( $base_dir, '.installed_catalog.json' );
+my $has_runtime = 1;
+if ( $skip_build && $skip_python && ( @INFRA || %$py_cfg ) ) {
+    my $any_engine = grep {
+        is_infra_built( $_,
+            File::Spec->catdir( $base_dir, $_->{name}, 'build' ) )
+    } @INFRA;
+    $has_runtime = ( $any_engine || ( %$py_cfg && is_venv_ready() ) ) ? 1 : 0;
 }
-else {
-    my $catalog = load_verified_ledger($state_file);
-    $catalog->{$_} = $installed{$_} for keys %installed;
 
+my $catalog;
+if ( !$skip_models || ( !%failed_env && $has_runtime && !-f $launcher ) ) {
+    $catalog = load_verified_ledger($state_file);
+    $catalog->{$_} = $installed{$_} for keys %installed;
     for my $id ( keys %$catalog ) {
         my $def = $catalog->{$id}{default};
         delete $catalog->{$id} if defined $def && !-e $def;
     }
     save_verified_ledger( $state_file, $catalog );
+}
 
+if (%failed_env) {
+    print "\n==> Weights stored in: $models_dir\n" unless $skip_models;
+    print
+"==> Skipping launcher generation ($launcher): environment setup had failure(s).\n";
+}
+elsif ( !$has_runtime ) {
+    print "\n==> Weights stored in: $models_dir\n" unless $skip_models;
+    print
+"==> Skipping launcher generation ($launcher): weights-only run with no built engines or Python venv.\n";
+}
+elsif ( $skip_models && -f $launcher ) {
+    print
+      "\n==> Done. Preserved existing launcher: $launcher (--skip-models)\n";
+}
+else {
     my $llama_bin =
       resolve_engine_bin( File::Spec->catdir( $base_dir, 'llama.cpp', 'build' ),
         'llama-server' );
@@ -1869,20 +1954,51 @@ EOF
 }
 
 # 5. Failure Summary & Recovery Hint
-if (%failed_models) {
-    my @ids = sort keys %failed_models;
+if ( %failed_env || %failed_models ) {
     my $inv = $IS_WIN ? "perl $0" : $0;
     my $sep = "=" x 78;
-    warn "\n$sep\n"
-      . "WARNING: "
-      . scalar(@ids)
-      . " model(s) still failed after $retries inline retries and $retry_passes retry pass(es):\n"
-      . join( '', map { "  - $_: $failed_models{$_}\n" } @ids )
-      . "\nAll other models and built engines were preserved.\n"
-      . "To retry only the failed model(s) without rebuilding engines or venv:\n"
-      . "  $inv --config $config_file --dir $base_dir --models-dir $models_dir --resume --models "
-      . join( ',', @ids )
-      . "\n$sep\n";
+    my $msg = "\n$sep\n";
+
+    if (%failed_env) {
+        my @ek = sort keys %failed_env;
+        $msg .=
+            "WARNING: "
+          . scalar(@ek)
+          . " environment setup stage(s) failed (run_model.pl was NOT generated):\n"
+          . join( '', map { "  - $_: $failed_env{$_}\n" } @ek );
+        $msg .= "\nModel weight downloads still completed successfully.\n"
+          if !$skip_models && !%failed_models;
+    }
+
+    if (%failed_models) {
+        my @ids = sort keys %failed_models;
+        $msg .=
+            ( %failed_env ? "\n" : "" )
+          . "WARNING: "
+          . scalar(@ids)
+          . " model(s) still failed after $retries inline retries and $retry_passes retry pass(es):\n"
+          . join( '', map { "  - $_: $failed_models{$_}\n" } @ids );
+    }
+
+    $msg .= "\nAll downloaded weights and completed stages were preserved.\n";
+    if ( %failed_env && !%failed_models ) {
+        $msg .=
+"Once build tools / Python issues are resolved, finish environment setup\n"
+          . "and generate run_model.pl without re-downloading models:\n"
+          . "  $inv --config $config_file --dir $base_dir --models-dir $models_dir --resume --skip-models\n";
+    }
+    elsif (%failed_models) {
+        my @ids = sort keys %failed_models;
+        my $hint =
+          %failed_env
+          ? "To finish environment setup and retry the failed model(s):\n"
+          : "To retry only the failed model(s) without rebuilding engines or venv:\n";
+        $msg .=
+            $hint
+          . "  $inv --config $config_file --dir $base_dir --models-dir $models_dir --resume --models "
+          . join( ',', @ids ) . "\n";
+    }
+    warn "$msg$sep\n";
     exit 1;
 }
 
