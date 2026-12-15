@@ -482,7 +482,11 @@ sub rel_to_local {
             }
             my $real_check = realpath($check);
             if ( defined $real_check ) {
-                my $pfx = File::Spec->catdir( $real_base, '' );    # Trailing /
+
+                # NOTE: File::Spec->catdir($real_base, '') normalizes via
+                # canonpath() without appending a trailing separator; the
+                # segment-by-segment -l loop above is the primary boundary.
+                my $pfx = File::Spec->catdir( $real_base, '' );
                 die "ERROR: Resolved path escapes '$base'\n"
                   unless $real_check eq $real_base
                   || index( $real_check, $pfx ) == 0;
@@ -532,11 +536,11 @@ sub atomic_replace {
 
 #=============================================================================
 # SUBROUTINE: atomic_write_raw
-# PURPOSE:    Write raw LF-normalized bytes to a sibling O_EXCL temp file and
+# PURPOSE:    Write raw untranslated bytes to a sibling O_EXCL temp file and
 #             atomically promote it into $path.
 # ARGS:       $path    (scalar string) - Destination file path.
 #             $content (scalar string) - Exact byte payload to persist.
-# RETURNS:    True on success.
+# RETURNS:    Void (dies on failure).
 # THROWS:     Dies if $path is a symlink or temp write/close/rename fails.
 # SIDE FX:    Creates parent directories if missing; writes and renames files.
 #=============================================================================
@@ -568,6 +572,8 @@ sub atomic_write_raw {
 #=============================================================================
 sub url_encode {
     my $str = $_[0] // '';
+
+    # Preserve ':' unescaped for 'filter=license:<id>' Hub query filters
     $str =~ s/([^A-Za-z0-9\-_.~:])/sprintf('%%%02X', ord($1))/ge;
     return $str;
 }
@@ -1447,42 +1453,42 @@ YAML.
 
 An unknown CLI flag or missing option value was passed to C<GetOptions>.
 
-=item C<ERROR: Provide at least one --author, --search, or --filter (or use --check-updates).> (exit status C<1>)
+=item C<ERROR: Provide at least one --author, --search, or --filter (or use --check-updates).> (non-zero exit via C<die>)
 
 No discovery query parameters or C<--check-updates> flag were supplied.
 
-=item C<ERROR: Invalid --kind '...'> (exit status C<1>)
+=item C<ERROR: Invalid --kind '...'> (non-zero exit via C<die>)
 
 C<--kind> was set to a value other than C<auto>, C<hf_gguf>, or
 C<hf_snapshot>.
 
-=item C<ERROR: --match|--exclude|quant_regex|... regex exceeds 512 characters.> / C<ERROR: Invalid ... regex> (exit status C<1>)
+=item C<ERROR: --match|--exclude|quant_regex|... regex exceeds 512 characters.> / C<ERROR: Invalid ... regex> (non-zero exit via C<die>)
 
 A CLI or YAML regular expression exceeded the 512-character safety ceiling or
 failed Perl regex compilation.
 
-=item C<ERROR: Required tool 'curl' not found in PATH.> (exit status C<1>)
+=item C<ERROR: Required tool 'curl' not found in PATH.> (non-zero exit via C<die>)
 
 No native C<curl> binary was found in C<PATH>. Install C<curl> (on Windows,
 built-in C<System32\curl.exe> is used automatically; C<.bat>/C<.cmd> shims are
 ignored).
 
-=item C<ERROR: HF_TOKEN contains invalid control characters.> (exit status C<1>)
+=item C<ERROR: HF_TOKEN contains invalid control characters.> (non-zero exit via C<die>)
 
 The C<HF_TOKEN> environment variable contains NUL, CR, or LF characters.
 
-=item C<ERROR: Cannot read '...'> / C<ERROR: '...' root must be a YAML mapping.> (exit status C<1>)
+=item C<ERROR: Cannot read '...'> / C<ERROR: '...' root must be a YAML mapping.> (non-zero exit via C<die>)
 
 The configuration file could not be parsed by C<YAML::Tiny> or does not have a
 top-level YAML mapping with a list-typed C<models> key.
 
-=item C<ERROR: Cannot safely --append to '...': final top-level YAML key is '...', expected 'models'.> (exit status C<1>)
+=item C<ERROR: Cannot safely --append to '...': final top-level YAML key is '...', expected 'models'.> (non-zero exit via C<die>)
 
 C<--append> requires C<models:> to be the final top-level mapping key in
 C<ai_config.yaml> so appended list entries attach to the C<models> sequence.
 Move C<models:> to the bottom of the YAML file or write to C<--out> instead.
 
-=item C<ERROR: Refusing to write through symlink '...'> / C<ERROR: Refusing symlink component '...'> (exit status C<1>)
+=item C<ERROR: Refusing to write through symlink '...'> / C<ERROR: Refusing symlink component '...'> (non-zero exit via C<die>)
 
 A target output file, config file, or local model path component is a symbolic
 link. Replace symlinks with real directories or files, or pass C<--models-dir>
@@ -1496,8 +1502,10 @@ C<--timeout> and re-run.
 
 =back
 
-Exit codes: C<0> on success or C<--help>; C<1> on fatal configuration,
-validation, filesystem, or prerequisite errors; C<2> on invalid CLI syntax.
+Exit codes: C<0> on success or C<--help>; C<2> on invalid CLI option syntax;
+non-zero via C<die> (C<$!> when an OS C<errno> is active, else C<< $? >> 8 >>,
+else C<255>) on fatal configuration, validation, filesystem, or prerequisite
+errors.
 
 =head1 CONFIGURATION AND ENVIRONMENT
 

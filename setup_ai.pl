@@ -740,7 +740,7 @@ sub rel_to_local {
         die "ERROR: Refusing symlink component '$cur'\n" if -l $cur;
     }
 
- # Walk up to deepest existing ancestor and verify canonical prefix inside $base
+    # Walk up to the deepest existing ancestor and check canonical prefix
     if ( -d $base ) {
         my $real_base = realpath($base);
         if ( defined $real_base ) {
@@ -752,7 +752,11 @@ sub rel_to_local {
             }
             my $real_check = realpath($check);
             if ( defined $real_check ) {
-                my $pfx = File::Spec->catdir( $real_base, '' );    # Trailing /
+
+                # NOTE: File::Spec->catdir($real_base, '') normalizes via
+                # canonpath() without appending a trailing separator; the
+                # segment-by-segment -l loop above is the primary boundary.
+                my $pfx = File::Spec->catdir( $real_base, '' );
                 die "ERROR: Resolved path escapes '$base'\n"
                   unless $real_check eq $real_base
                   || index( $real_check, $pfx ) == 0;
@@ -1457,8 +1461,8 @@ sub remote_url_size {
         return undef     if $should_stop && $should_stop->();
         if ( defined $hdr ) {
 
-           # DEFENSIVE: Walk all headers so a 302 redirect's 'Content-Length: 0'
-           # is overwritten by the final CDN 200 response's Content-Length.
+            # DEFENSIVE: Scan all headers so a 302 redirect's 0-length
+            # header is replaced by the final CDN 200 Content-Length.
             my $size;
             $size = $1 while $hdr =~ /^content-length:\s*(\d+)/igm;
             return $size + 0 if defined $size;    # + 0 coerces string to IV/NV
@@ -1489,7 +1493,7 @@ sub hf_resolve_url_meta {
       ? lc($explicit_sha)
       : '';
 
- # Parse Hugging Face /resolve/<rev>/<path> URLs to obtain authoritative lfs.oid
+    # Parse HF /resolve/<rev>/<path> URLs to obtain authoritative lfs.oid
     if ( $url =~
         m{^https://huggingface\.co/([^/]+/[^/]+)/resolve/([^/]+)/([^?#]+)}i )
     {
@@ -1596,6 +1600,8 @@ sub run_curl {
     return 143 << 8 if $stop_cb && $stop_cb->();
     my $curl_exe = has_tool('curl') or return 127 << 8;
 
+    # Pass --progress-bar only in serial mode when --progress was explicitly
+    # requested on a legacy non-ANSI console ($progress defaults to ansi_ok)
     my @mode =
         $quiet                                   ? ('-fsLg')
       : ( !$CAN_FORK && $progress && -t STDOUT ) ? ( '-fLg', '--progress-bar' )
@@ -1662,6 +1668,9 @@ sub run_curl {
             unlink $cfg_path if defined $cfg_path;
             return 1 << 8;
         }
+
+        # DEFENSIVE: Reap grandchild curl and exit immediately if a POSIX
+        # supervisor died abruptly (SIGKILL), re-parenting this worker.
         if ( $parent_pid && $CAN_FORK && getppid() != $parent_pid ) {
             kill 'TERM', $cpid;
             sleep 0.25;
@@ -2103,17 +2112,18 @@ sub run_internal_worker {
 =for concurrency
 download_batch() is 100% OS-agnostic and drives parallel worker pools across
 both POSIX and Windows through a lightweight 4-method core-Perl Strategy
-contract (spawn, poll_events, reap, stop_all):
+contract (spawn, poll_events, reap, stop_all): STM::Pool::POSIX wraps native
+fork(), dual child/parent POSIX::setpgid(), per-worker pipe(), and IO::Select
+multiplexing; STM::Pool::Win32Spawn spawns true OS worker processes without
+cmd.exe via system(1, $^X, $SCRIPT_PATH, '--internal-worker', $job_json),
+exchanges append-only NDJSON status frames through per-job spool files in a
+private per-batch temp directory (triggering zero Windows Firewall prompts and
+zero lockfile/YAML contention), and coordinates shutdown via a shared stop
+sentinel file backed up by CURL_PID TerminateProcess() escalation.
 
-  * STM::Pool::POSIX wraps native fork(), dual child/parent POSIX::setpgid(),
-    per-worker pipe(), and IO::Select multiplexing.
-  * STM::Pool::Win32Spawn spawns true OS worker processes without cmd.exe via
-    system(1, $^X, $SCRIPT_PATH, '--internal-worker', $job_json), exchanges
-    append-only NDJSON status frames through per-job spool files in a private
-    per-batch temp directory (triggering zero Windows Firewall prompts and zero
-    lockfile/YAML contention), and coordinates shutdown via a shared stop
-    sentinel file backed up by CURL_PID TerminateProcess() escalation.
+=cut
 
+=for concurrency
 Seven shared invariants keep parallel and serial execution race- and
 signal-safe across all operating systems: (1) destination paths are
 deduplicated up front so workers never contend on the same .part file; (2)
@@ -2263,6 +2273,9 @@ and are unlinked on completion, error, and Ctrl-C.
             while ( $w->{buf} =~ s/^([^\n]*)\n// ) {
                 push @$out_ref, [ $w, $1 ];
             }
+
+            # Read at most one 4 KiB chunk on live poll ticks so a chatty
+            # worker cannot starve sibling pipes; drain to EOF on reap.
             last unless $all;
         }
     }
@@ -2354,9 +2367,13 @@ and are unlinked on completion, error, and Ctrl-C.
     sub stop_all {
         my ( $self, $active_ref ) = @_;
         return () unless $active_ref && %$active_ref;
+
+        # Phase 1: Signal each worker process group (-$pid) with SIGTERM
         for my $pid ( keys %$active_ref ) {
             kill 'TERM', -$pid, $pid;    # -$pid signals worker + curl pgrp
         }
+
+        # Phase 2: Poll up to 1.5s so workers can unlink HF_TOKEN -K files
         my @reaped;
         my $deadline = time() + 1.5;
         while ( %$active_ref && time() < $deadline ) {
@@ -2370,6 +2387,8 @@ and are unlinked on completion, error, and Ctrl-C.
             }
             sleep 0.05 if %$active_ref;
         }
+
+        # Phase 3: Escalate any remaining stragglers to SIGKILL and reap
         for my $pid ( keys %$active_ref ) {
             kill 'KILL', -$pid, $pid;
             waitpid( $pid, 0 );
@@ -2549,9 +2568,12 @@ and are unlinked on completion, error, and Ctrl-C.
             my $n = sysread( $w->{ev_fh}, my $chunk, 4096 );
             last if !defined($n) || $n == 0;
             $w->{buf} .= $chunk;
+
+            # Buffer incomplete trailing bytes across concurrent sysread
+            # ticks until the worker flushes a terminating '\n'.
             while ( $w->{buf} =~ s/^([^\n]*)\n// ) {
                 my $line = $1;
-                $line =~ s/\r$//;
+                $line =~ s/\r$//;    # Tolerate CRLF if externally touched
                 local $@;
                 my $ev;
                 if (   eval { $ev = decode_json($line); 1 }
@@ -2690,20 +2712,28 @@ and are unlinked on completion, error, and Ctrl-C.
         my ( $self, $active_ref ) = @_;
         my @reaped;
         if ( $active_ref && %$active_ref ) {
+
+            # Phase 1: Touch stop.sentinel for cooperative worker shutdown
             if ( defined $self->{stop_path} && !-l $self->{stop_path} ) {
                 if ( open my $sfh, '>:raw', $self->{stop_path} ) {
                     close $sfh;
                 }
             }
 
+            # Phase 2: Give workers up to 1.5s to kill curl & unlink -K cfg
             my $deadline = time() + 1.5;
             while ( %$active_ref && time() < $deadline ) {
                 push @reaped, $self->reap($active_ref);
                 sleep 0.05 if %$active_ref;
             }
 
+            # Phase 3: Force-terminate stragglers via TerminateProcess
             for my $pid ( keys %$active_ref ) {
                 my $w = delete $active_ref->{$pid} or next;
+
+                # DEFENSIVE: Drain spool BEFORE killing curl_pid so any
+                # 'CURL_PID: 0' exit frame clears $w->{curl_pid} (avoiding
+                # recycled Win32 PIDs) and trailing VERIFIED frames survive.
                 my @ign;
                 $self->_drain_spool( $w, \@ign );
                 push @{ $w->{final_events} }, map { $_->[1] } @ign if @ign;
@@ -2838,7 +2868,7 @@ sub download_batch {
       )
       : undef;
 
-   # Serial fallback path (1 worker without live ANSI dashboard, or non-pool OS)
+    # Serial fallback (1 worker without live ANSI dashboard, or non-pool OS)
     if ( !$pool ) {
         my $stop_sig    = '';
         my $should_stop = sub { length($stop_sig) ? 1 : 0 };
@@ -3729,6 +3759,8 @@ if ( !$skip_build && $can_build ) {
                   if !defined($t) || $t =~ /^-/ || $t =~ /[\x00-\x1f\x7f]/;
             }
 
+            # Update existing checkout (pinned rev or fast-forward pull)
+            # or perform a fresh shallow clone before CMake build
             if ( -d File::Spec->catdir( $src, '.git' ) ) {
                 if ( defined $inf->{rev} && length $inf->{rev} ) {
                     my $rev = $inf->{rev};
@@ -3763,6 +3795,8 @@ if ( !$skip_build && $can_build ) {
                     run_cmd( 'git', '-C', $src, 'checkout', 'FETCH_HEAD' );
                 }
             }
+
+            # Configure and build Release targets (single- or multi-config)
             run_cmd( 'cmake', '-S', $src, '-B', $build,
                 @{ $inf->{cmake} || [] } );
             my @build_cmd = (
@@ -4360,10 +4394,11 @@ spools).
 
 Enable or disable the live multi-line ANSI progress dashboard across POSIX and
 Windows ANSI-capable TTYs (Windows Terminal, ConPTY, C<ANSICON>, or
-C<Win32::Console::ANSI>), falling back to C<curl --progress-bar> on legacy
-non-ANSI interactive consoles with C<--parallel 1> and plain log lines when
-redirected or when C<--no-progress> is set (default: enabled automatically when
-C<STDOUT> is an ANSI-capable terminal).
+C<Win32::Console::ANSI>). On legacy non-ANSI interactive consoles, defaults to
+plain log lines unless C<--progress> is passed explicitly with C<--parallel 1>
+(which falls back to C<curl --progress-bar>); automatically disabled when
+C<STDOUT> is redirected or when C<--no-progress> is set (default: enabled
+automatically when C<STDOUT> is an ANSI-capable terminal).
 
 =item C<--retries N>
 
@@ -4439,6 +4474,20 @@ Display built-in CLI help and workflow examples, then exit with status C<0>.
 
 =back
 
+=head2 Internal Options
+
+=over 4
+
+=item C<--internal-worker FILE>
+
+B<Internal use only -- do not invoke directly.> Re-exec worker entrypoint used
+by C<STM::Pool::Win32Spawn> to process a single JSON job specification and
+append NDJSON status frames to its per-job event spool before exiting (returns
+exit status C<2> on missing or malformed job specifications). Dispatched prior
+to YAML parsing and C<.setup_ai.lock> acquisition.
+
+=back
+
 =head1 DESCRIPTION
 
 C<setup_ai.pl> is the cross-OS build, archival, verification, and launcher
@@ -4470,14 +4519,20 @@ clean C<--verify-only>) succeeded.
 
 =item Exit status C<1>
 
-One or more environment stages or model downloads failed, C<--verify-only>
-detected C<FAIL> or C<MISSING> files, or a fatal configuration/lock/filesystem
-check aborted execution. Follow the printed C<--resume> remediation command.
+One or more environment stages or model downloads failed (Stage 5 incomplete
+summary), or C<--verify-only> detected C<FAIL> or C<MISSING> files. Follow the
+printed C<--resume> remediation command.
 
 =item Exit status C<2>
 
 Invalid CLI option syntax was supplied to C<GetOptions> (usage printed to
-C<STDERR>).
+C<STDERR>), or C<--internal-worker> received an invalid job specification.
+
+=item Non-zero exit status via C<die> (C<255> or OS C<errno>)
+
+A fatal preflight, YAML schema, lockfile contention, symlink-refusal, or
+C<--fail-fast> check aborted execution via Perl's C<die> (exiting with C<$!>
+when an OS C<errno> is active, else C<< $? >> 8 >>, else C<255>).
 
 =item Exit status C<130> / C<143>
 
