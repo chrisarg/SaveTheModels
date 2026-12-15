@@ -1,0 +1,9 @@
+# Ignore local AI development directories and virtual environments
+llama.cpp/
+stable-diffusion.cpp/
+venv/
+whisper.cpp/
+models/
+
+# Ignore perl tidy files
+*.tdy
