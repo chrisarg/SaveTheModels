@@ -87,9 +87,9 @@ cpanm YAML::Tiny
 chmod +x setup_ai.pl scan_hf_models.pl
 ```
 
-### Windows (10/11)
+### Windows 11
 
-1. *(Required for all modes)* Install **Strawberry Perl** (includes `perl` and `cpanm`), then run `cpanm YAML::Tiny`. (`curl.exe` is built into Windows 10/11.)
+1. *(Required for all modes)* Install **Strawberry Perl** (includes `perl` and `cpanm`), then run `cpanm YAML::Tiny`. (`curl.exe` is built into Windows 11.)
 2. *(Optional — local builds & `run_model.pl` only)* Install **Git for Windows**, **CMake**, **Python 3** (`python.exe`), and **Visual Studio Build Tools** (*Desktop development with C++*) or **Ninja**.
 3. *(Optional — GPU builds only)* Install the **NVIDIA CUDA Toolkit** and/or **LunarG Vulkan SDK**.
 4. Invoke the scripts with `perl` (e.g., `perl setup_ai.pl ...`, `perl scan_hf_models.pl ...`, and `perl C:\Users\<you>\local-ai\run_model.pl ...`).
