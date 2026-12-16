@@ -483,13 +483,26 @@ sub rel_to_local {
             my $real_check = realpath($check);
             if ( defined $real_check ) {
 
-                # NOTE: File::Spec->catdir($real_base, '') normalizes via
-                # canonpath() without appending a trailing separator; the
-                # segment-by-segment -l loop above is the primary boundary.
-                my $pfx = File::Spec->catdir( $real_base, '' );
+                # DEFENSIVE: On MSWin32, Cwd::realpath() emits '/' (or mixed
+                # slashes) whereas File::Spec->catdir() emits '\' and strips
+                # trailing slashes. Normalize Win32 separators/case and add
+                # an explicit '/' boundary to block sibling-prefix escapes.
+                my ( $cb, $cc ) = ( $real_base, $real_check );
+                if ($IS_WIN) {
+                    for ( $cb, $cc ) {
+                        s{\\}{/}g;
+                        s{^//\?/unc/}{//}i;
+                        s{^//\?/}{};
+                        s{([^:])/+$}{$1};
+                        $_ = lc($_);
+                    }
+                }
+                else {
+                    s{(.)/+$}{$1} for ( $cb, $cc );
+                }
+                my $pfx = ( $cb =~ m{/$} ) ? $cb : "$cb/";
                 die "ERROR: Resolved path escapes '$base'\n"
-                  unless $real_check eq $real_base
-                  || index( $real_check, $pfx ) == 0;
+                  unless $cc eq $cb || index( $cc, $pfx ) == 0;
             }
         }
     }
