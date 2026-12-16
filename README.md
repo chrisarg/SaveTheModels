@@ -102,6 +102,12 @@ chmod +x setup_ai.pl scan_hf_models.pl
 * **Apple Silicon (`M1`–`M4`):** Uses macOS Metal via Xcode Command Line Tools (`-DGGML_METAL=ON` / `-DSD_METAL=ON`); no CUDA or Vulkan SDK is needed.
 * **AMD / Intel / Vulkan-only or CPU-only:** The CUDA toolkit (`nvcc`) is **not** required once CUDA flags are removed from `ai_config.yaml`.
 
+#### Important notes and disclaimers (current as of Dec 15th 2026)
+
+1. I do not run my compute stack on anything other than Armbian/Ubuntu, so the local execution has not been verified in Windows or macOS
+2. I have verified that the weights are correctly (multiple downloaders, resume, skipping existing weight files that pass SHA-256 verification) under Ubuntu/WSL2/Windows (Strawberry Perl) but since I do not have access to Macs or any of the other operating systems I cannot tell you that weight downloading works
+3. I have not verified execution of a model even under Ubuntu, because I am still *SavingTheModels*
+
 ---
 
 ## 2. Adapting `ai_config.yaml` for Older vs. Newer GPUs
