@@ -22,30 +22,59 @@ Prerequisites split into two tiers depending on whether you only want to **archi
 * **Minimum required (discovery, weights-only downloading & SHA256 verification):** `perl` (core modules), `YAML::Tiny`, and `curl`. With only these three tools—and **no** compiler, GPU SDK, or Python installed—both `scan_hf_models.pl` and `setup_ai.pl` can discover, download, resume, and cryptographically verify all model weights (including `hf_snapshot` and `whisper` models).
 * **Optional — required only for local execution (`run_model.pl`):** `git`, `cmake`, a C/C++ build toolchain, GPU SDKs (CUDA / Vulkan / Metal / ROCm), `python3` / `python3-venv`, and `espeak-ng` (for Kokoro TTS). If any optional prerequisite is missing or fails during Stage 1 (C/C++ builds) or Stage 2 (Python `venv`), `setup_ai.pl` treats it as **non-fatal**, skips generating `run_model.pl`, continues downloading and verifying model weights, and exits with status `1` to flag the incomplete environment (pass `--skip-build --skip-python` for a clean exit `0` weights-only run, or `--fail-fast` to abort immediately).
 
-### Linux (Ubuntu/Debian, WSL2/Ubuntu under Windows) & BSD
+### Linux & BSD
 
-For **weights-only archival**, install just the minimal set:
+#### 1. Weights-Only Archival (Minimal Dependencies)
 
-```bash
-sudo apt-get update && sudo apt-get install -y perl libyaml-tiny-perl curl
-```
+Install `perl`, the `YAML::Tiny` module, and `curl`:
 
-For **full local builds and execution**, also install the build toolchain, Vulkan headers/drivers, and Python `venv` support:
+* Debian / Ubuntu / WSL2:
+  `sudo apt-get update && sudo apt-get install -y perl libyaml-tiny-perl curl`
+* Fedora / RHEL / Rocky / AlmaLinux:
+  `sudo dnf install -y perl perl-YAML-Tiny curl`
+* Arch Linux:
+  `sudo pacman -S --needed perl perl-yaml-tiny curl`
+* openSUSE:
+  `sudo zypper install -y perl perl-YAML-Tiny curl`
+* Alpine Linux:
+  `sudo apk add perl perl-yaml-tiny curl`
+* FreeBSD:
+  `sudo pkg install -y perl5 p5-YAML-Tiny curl`
+* OpenBSD (Perl is included in the base system):
+  `doas pkg_add p5-YAML-Tiny curl`
+* NetBSD:
+  `sudo pkgin install perl p5-YAML-Tiny curl`
 
-```bash
-sudo apt-get update && sudo apt-get install -y \
-    perl libyaml-tiny-perl git cmake build-essential curl libcurl4-openssl-dev \
-    libvulkan-dev glslc mesa-vulkan-drivers vulkan-tools spirv-headers \
-    python3-venv espeak-ng
-```
+---
 
-*(On other Linux distributions or BSD, install `perl`, `YAML::Tiny` via your package manager or `cpan YAML::Tiny`, and `curl` for weights-only downloads; add `git`, `cmake`, a C/C++ toolchain, `python3`, `espeak-ng`, and optional Vulkan/CUDA SDKs for local builds.)*
+#### 2. Full Local Builds & Execution
+
+For compiling native backends (such as `llama.cpp`) and running local inference, install the C/C++ build toolchain, CMake, Git, libcurl development headers, Vulkan headers/tools, Python 3, and `espeak-ng`:
+
+* Debian / Ubuntu / WSL2:
+  `sudo apt-get update && sudo apt-get install -y perl libyaml-tiny-perl git cmake build-essential curl libcurl4-openssl-dev libvulkan-dev glslc mesa-vulkan-drivers vulkan-tools spirv-headers python3-venv espeak-ng`
+* Fedora / RHEL / Rocky / AlmaLinux (enable EPEL and CRB/PowerTools first on RHEL-compatible distros):
+  `sudo dnf install -y perl perl-YAML-Tiny git cmake gcc gcc-c++ make curl libcurl-devel vulkan-headers vulkan-loader-devel glslc mesa-vulkan-drivers vulkan-tools spirv-headers python3 espeak-ng`
+* Arch Linux:
+  `sudo pacman -S --needed perl perl-yaml-tiny git cmake base-devel curl vulkan-headers vulkan-icd-loader shaderc vulkan-tools spirv-headers python espeak-ng`
+* openSUSE:
+  `sudo zypper install -y perl perl-YAML-Tiny git cmake gcc-c++ make curl libcurl-devel vulkan-headers vulkan-devel shaderc vulkan-tools spirv-headers python3 espeak-ng`
+* FreeBSD (uses Clang/LLVM and `gmake`; `curl` and `python3` include headers by default):
+  `sudo pkg install -y perl5 p5-YAML-Tiny git cmake gmake curl vulkan-headers vulkan-loader shaderc vulkan-tools spirv-headers python3 espeak-ng`
+* OpenBSD (Clang, `make`, and `curl` headers are included with base/packages):
+  `doas pkg_add p5-YAML-Tiny git cmake gmake curl vulkan-headers vulkan-loader shaderc vulkan-tools spirv-headers python3 espeak-ng`
+* NetBSD:
+  `sudo pkgin install perl p5-YAML-Tiny git cmake gmake curl vulkan-headers vulkan-loader shaderc vulkan-tools spirv-headers python311 espeak-ng`
+
+Note: On BSD systems, if a build script invokes `make` expecting GNU Make extensions, pass `-DCMAKE_MAKE_PROGRAM=gmake` to CMake or invoke `gmake` directly.
+
+---
+
+#### 3. Permissions
 
 Make the setup and model scan scripts executable on POSIX systems:
 
-```bash
-chmod +x setup_ai.pl scan_hf_models.pl
-```
+`chmod +x setup_ai.pl scan_hf_models.pl`
 
 ### macOS (Apple Silicon & Intel)
 
