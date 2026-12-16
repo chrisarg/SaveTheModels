@@ -222,6 +222,13 @@ After changing `infra` flags in `ai_config.yaml`, rebuild the C/C++ engines with
 ./setup_ai.pl --dir ~/local-ai --skip-python --skip-models
 ```
 
+On Windows (PowerShell):
+
+```powershell
+perl setup_ai.pl --dir "$env:USERPROFILE\local-ai" --skip-python --skip-models
+```
+
+
 ---
 
 ## 3. Configuration Structure (`ai_config.yaml`)
@@ -338,6 +345,41 @@ Run `./setup_ai.pl --help` (or `perl setup_ai.pl --help` on Windows) at any time
 ./setup_ai.pl --config ai_config.yaml --models-dir /mnt/storage/ai-models --verify-only
 ```
 
+#### Common Workflows (Windows PowerShell)
+
+```powershell
+# 1. Inspect the catalog and check exact download sizes before pulling:
+perl setup_ai.pl --config ai_config.yaml --list
+perl setup_ai.pl --config ai_config.yaml --tiers sweetspot,encoders --dry-run-size
+
+# 2. Weights-only archival download (requires only Strawberry Perl, YAML::Tiny, and built-in curl.exe):
+perl setup_ai.pl --config ai_config.yaml `
+    --models-dir D:\ai-models `
+    --skip-build --skip-python `
+    --parallel 4
+
+# 3. Full initial build + parallel download (binaries on NVMe, weights on bulk storage):
+perl setup_ai.pl --config ai_config.yaml `
+    --dir "$env:USERPROFILE\local-ai" `
+    --models-dir D:\ai-models `
+    --jobs 8 `
+    --parallel 4
+
+# 4. Rebuild only the C/C++ engines (e.g., after changing CUDA/Vulkan flags):
+perl setup_ai.pl --config ai_config.yaml --dir "$env:USERPROFILE\local-ai" --skip-python --skip-models --jobs 8
+
+# 5. Pull specific tiers or models later (skipping C++ rebuild and venv setup):
+perl setup_ai.pl --config ai_config.yaml --models-dir D:\ai-models `
+    --skip-build --skip-python --tiers encoders,rag --parallel 4
+
+# 6. Finish environment setup and generate run_model.pl later (without re-downloading weights):
+perl setup_ai.pl --config ai_config.yaml --dir "$env:USERPROFILE\local-ai" --models-dir D:\ai-models `
+    --resume --skip-models
+
+# 7. Audit local weights against Hugging Face SHA256 checksums / sizes without downloading:
+perl setup_ai.pl --config ai_config.yaml --models-dir D:\ai-models --verify-only
+```
+
 > **Note on incremental downloads:** `setup_ai.pl` tracks installed models in `<--dir>/.installed_catalog.json`, so adding a new tier or retrying specific `--models` automatically merges them into `run_model.pl` (once environment stages succeed or an existing runtime is present) while keeping previously installed models and pruning any whose files were removed from disk. When `--skip-models` is set, an existing `run_model.pl` is left untouched; if `run_model.pl` was previously withheld due to an environment failure, running `--resume --skip-models` after fixing the environment generates it from `.installed_catalog.json`.
 
 ---
@@ -386,6 +428,33 @@ CUDA_VISIBLE_DEVICES=0 ~/local-ai/run_model.pl sdxl-base "vintage oscilloscope s
 ~/local-ai/run_model.pl biobert-v1.1
 ```
 
+#### Windows Examples (PowerShell)
+
+```powershell
+# List installed models and launcher options:
+perl "$env:USERPROFILE\local-ai\run_model.pl" --help
+
+# Start an LLM server (OpenAI-compatible API + Web UI at http://localhost:8080):
+$env:CUDA_VISIBLE_DEVICES = "0"
+perl "$env:USERPROFILE\local-ai\run_model.pl" qwen3-14b
+
+# Override quantization, port, and context window at runtime (e.g., on a 24+ GB GPU):
+$env:PORT = "8081"
+$env:CUDA_VISIBLE_DEVICES = "0"
+perl "$env:USERPROFILE\local-ai\run_model.pl" qwen3-14b --quant Q8_0 -c 32768
+
+# Run a Vulkan-compiled image model on a specific GPU:
+$env:GGML_VK_VISIBLE_DEVICES = "0"
+perl "$env:USERPROFILE\local-ai\run_model.pl" flux1-schnell "a desert observatory at dusk" out.png
+
+# Generate an SDXL image with extra sd-cli flags (e.g., fixed seed):
+$env:CUDA_VISIBLE_DEVICES = "0"
+perl "$env:USERPROFILE\local-ai\run_model.pl" sdxl-base "vintage oscilloscope studio photo" sdxl.png --seed 42
+
+# Print the local snapshot directory and Python venv path for PyTorch/Strata models:
+perl "$env:USERPROFILE\local-ai\run_model.pl" biobert-v1.1
+```
+
 ---
 
 ## 6. Recovery & Network Troubleshooting
@@ -412,6 +481,23 @@ CUDA_VISIBLE_DEVICES=0 ~/local-ai/run_model.pl sdxl-base "vintage oscilloscope s
     --dir ~/local-ai \
     --models-dir /mnt/storage/ai-models \
     --resume --timeout 180 --retries 8 \
+    --models qwen4-35b-a3b-strata,wan2.1-t2v-1.3b
+```
+
+On Windows (PowerShell):
+
+```powershell
+# Resume a full run after a timeout without rebuilding engines or venv:
+perl setup_ai.pl --config ai_config.yaml `
+    --dir "$env:USERPROFILE\local-ai" `
+    --models-dir D:\ai-models `
+    --resume --parallel 4
+
+# Retry only specific failed models (run_model.pl retains all previously installed models):
+perl setup_ai.pl --config ai_config.yaml `
+    --dir "$env:USERPROFILE\local-ai" `
+    --models-dir D:\ai-models `
+    --resume --timeout 180 --retries 8 `
     --models qwen4-35b-a3b-strata,wan2.1-t2v-1.3b
 ```
 
@@ -565,6 +651,56 @@ Repositories with missing (`none`), custom, or non-permissive licenses are skipp
 ./scan_hf_models.pl \
     --config ai_config.yaml \
     --models-dir /mnt/storage/ai-models \
+    --check-updates
+```
+
+#### 6. Windows Examples (PowerShell)
+
+```powershell
+# Dry-run preview of an organization's permissive models:
+perl scan_hf_models.pl `
+    --config ai_config.yaml `
+    --author Qwen `
+    --limit 30 `
+    --dry-run
+
+# Wide search saved to a staging file:
+perl scan_hf_models.pl `
+    --config ai_config.yaml `
+    --search "Coding" `
+    --search "MoE" `
+    --filter "gguf" `
+    --sort downloads `
+    --limit 100 `
+    --exclude '(?i)(70b|120b|235b|405b|671b)' `
+    --tier moe `
+    --out candidates.yaml
+
+# Append a vetted model, check its size, and install it selectively:
+perl scan_hf_models.pl `
+    --config ai_config.yaml `
+    --author banyohavlusu23 `
+    --search Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF `
+    --tier moe `
+    --append
+
+perl setup_ai.pl `
+    --config ai_config.yaml `
+    --models-dir D:\ai-models `
+    --models qwen4-35b-a3b-fable-5-coding-distilled-gguf `
+    --dry-run-size
+
+perl setup_ai.pl `
+    --config ai_config.yaml `
+    --dir "$env:USERPROFILE\local-ai" `
+    --models-dir D:\ai-models `
+    --resume `
+    --models qwen4-35b-a3b-fable-5-coding-distilled-gguf
+
+# Check existing catalog models for upstream file changes:
+perl scan_hf_models.pl `
+    --config ai_config.yaml `
+    --models-dir D:\ai-models `
     --check-updates
 ```
 
