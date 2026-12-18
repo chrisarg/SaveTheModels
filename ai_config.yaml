@@ -440,13 +440,6 @@ models:
     default_quant: "Q4_K_M"
     flags: "-ngl 99 -fa on"
 
-  # license: apache-2.0
-  - id: "azrael-ternary-9b"
-    tier: "sweetspot"
-    kind: "hf_gguf"
-    repo: "moeshawky/Azrael-ternary-9B"
-    default_quant: "Q4_K_M"
-    flags: "-ngl 99 -fa on"
 
   # license: apache-2.0
   - id: "clover-35b-a3b-preview-mxfp4-moe-gguf"
@@ -849,4 +842,1122 @@ models:
     repo: "logic65/Qwen3.8-Whittle-MoE-27B-A17.8B-GGUF"
     default_quant: "Q4_K_M"
     flags: "-ngl 99 -fa on"
+
+
+# Added by scan_hf_models.pl (permissive licenses)
+  # license: apache-2.0
+  - id: "rtlcoder-deepseek-v1.1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "tensorblock/RTLCoder-Deepseek-v1.1-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "rtlcoder-deepseek-v1.1-i1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/RTLCoder-Deepseek-v1.1-i1-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "rtlcoder-deepseek-v1.1-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/RTLCoder-Deepseek-v1.1-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "rtlcoder-deepseek-v1.1"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "ishorn5/RTLCoder-Deepseek-v1.1"
+
+  # license: apache-2.0
+  - id: "rtlcoder-v1.1-gguf-4bit"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "ishorn5/RTLCoder-v1.1-gguf-4bit"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "rtlcoder-v1.1-gptq-4bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "ishorn5/RTLCoder-v1.1-gptq-4bit"
+
+
+# Added by scan_hf_models.pl (permissive licenses)
+  # license: apache-2.0
+  - id: "verireason-logit-confusion-adapter-experimental"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "husnainbinmunawar/verireason-logit-confusion-adapter-experimental"
+
+  # license: apache-2.0
+  - id: "verireason-evidence-span-ood-experimental"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "husnainbinmunawar/verireason-evidence-span-ood-experimental"
+
+  # license: apache-2.0
+  - id: "verireason-ood-grounding-residual-experimental"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "husnainbinmunawar/verireason-ood-grounding-residual-experimental"
+
+  # license: apache-2.0
+  - id: "verireason-evidence-token-calibrator-experimental"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "husnainbinmunawar/verireason-evidence-token-calibrator-experimental"
+
+
+# Added by scan_hf_models.pl (permissive licenses)
+  # license: mit
+  - id: "llm4decompile-22b-v2-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-22b-v2-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-1.3b-v2"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jj1234894895/llm4decompile-1.3b-v2"
+
+  # license: apache-2.0
+  - id: "llm4decompile-9b-v2-n64-finetune"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "MatthewReingold/llm4decompile-9b-v2-n64-finetune"
+
+  # license: mit
+  - id: "llm4decompile-1.3b-v1.6"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "erenyeager-1/llm4decompile-1.3b-v1.6"
+
+  # license: mit
+  - id: "llm4decompile-9b-v2-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "tensorblock/llm4decompile-9b-v2-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-6.7b-v1.5-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "tensorblock/llm4decompile-6.7b-v1.5-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-22b-v2-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "tensorblock/llm4decompile-22b-v2-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-6.7b-v2-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "tensorblock/llm4decompile-6.7b-v2-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-1.3b-v1.5-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "tensorblock/llm4decompile-1.3b-v1.5-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-1.3b-v2-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "tensorblock/llm4decompile-1.3b-v2-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-9b-v2"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "KCh3dRi4n/llm4decompile-9b-v2"
+
+  # license: mit
+  - id: "llm4decompile-6.7b-v1.6-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-6.7b-v1.6-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-1.3b-v1.6-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-1.3b-v1.6-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-6.7b-v1.6"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "LLM4Binary/llm4decompile-6.7b-v1.6"
+
+  # license: mit
+  - id: "llm4decompile-1.3b-v1.6-2"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "LLM4Binary/llm4decompile-1.3b-v1.6"
+
+  # license: mit
+  - id: "llm4decompile-v2_q"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "cooldude987/llm4decompile-v2_q"
+
+  # license: mit
+  - id: "llm4decompile-1.3b-v1.5_copy_gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Deobfuscation/llm4decompile-1.3b-v1.5_copy_gguf"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "llm4decompile-sft-deobfuscate-v0.1.1-test-20epochs-lr9e-4"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Deobfuscation/LLM4Decompile-SFT-Deobfuscate-v0.1.1-test-20epochs-lr9e-4"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "llm4decompile-sft-deobfuscate-v0.1.1-test-20epochs-lr5e-4"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Deobfuscation/LLM4Decompile-SFT-Deobfuscate-v0.1.1-test-20epochs-lr5e-4"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "llm4decompile-sft-deobfuscate-v0.1.1-test-20epochs-lr1e-3"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Deobfuscation/LLM4Decompile-SFT-Deobfuscate-v0.1.1-test-20epochs-lr1e-3"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "llm4decompile-sft-deobfuscate-v0.1.1-test-20epochs"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Deobfuscation/LLM4Decompile-SFT-Deobfuscate-v0.1.1-test-20epochs"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-9b-v2-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-9b-v2-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-22b-v2-i1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-22b-v2-i1-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-sft"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "P1sc3s007/llm4decompile-sft"
+
+  # license: mit
+  - id: "llm4decompile-6.7b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-6.7b-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-6.7b-nsp-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-6.7b-nsp-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-6.7b-uo-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-6.7b-uo-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-33b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/llm4decompile-33b-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-9b-v2-q4_k_m-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "kexplo/llm4decompile-9b-v2-Q4_K_M-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "llm4decompile-9b-v2-2"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "LLM4Binary/llm4decompile-9b-v2"
+
+
+# Added by scan_hf_models.pl (permissive licenses)
+  # license: apache-2.0
+  - id: "arctic-text2sql-r1-7b-llamafile"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "MigueldsBatista/Arctic-Text2SQL-R1-7B-llamafile"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_3-cw-29k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_3-cw-29K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_3-cw-29k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_3-cw-29K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_sft_5k-cw-12k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Sohoxic/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_sft_5k-cw-12K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_sft_5k-cw-12k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Sohoxic/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_sft_5k-cw-12K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_2-cw-16k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_2-cw-16K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_2-cw-16k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_2-cw-16K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_1-cw-5k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_1-cw-5K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_1-cw-5k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.8_phase_1-cw-5K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_phase_2-cw-32k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_phase_2-cw-32K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_phase_2-cw-32k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_phase_2-cw-32K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_phase_1-cw-12k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_phase_1-cw-12K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_phase_1-cw-12k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.7.5_phase_1-cw-12K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-v5.7.5-cw-32k-16bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-v5.7.5-cw-32K-16bit"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.6.1-cw-17k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.6.1-cw-17K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.6.1-cw-17k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.6.1-cw-17K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.6-cw-17k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.6-cw-17K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.6-cw-17k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.6-cw-17K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.5.2-cw-16k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.5.2-cw-16K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.5.2-cw-16k-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.5.2-cw-16K-lora"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.5-cw-15k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.5-cw-15K"
+
+  # license: apache-2.0
+  - id: "jastorj_snowflake_arctic_text2sql_r1_7b_nl2sqlpp_16bit_v1_cw_15k-rlt-nl2sqlpp-16bit-v1-cw-16k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/jastorj_snowflake_arctic_text2sql_r1_7b_nl2sqlpp_16bit_v1_cw_15k-rlt-nl2sqlpp-16bit-v1-cw-16K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v1-cw-15k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v1-cw-15K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.4-cw-15k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.4-cw-15K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.3-cw-15k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.3-cw-15K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.1-cw-15k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-16bit-v5.1-cw-15K"
+
+  # license: apache-2.0
+  - id: "snowflake_arctic_text2sql_r1_7b-nl2sqlpp-4bit-v8-cw-32k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jastorj/snowflake_arctic_text2sql_r1_7b-nl2sqlpp-4bit-v8-cw-32K"
+
+  # license: apache-2.0
+  - id: "arctic-text2sql-r1-7b-q4"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "antokun/Arctic-Text2SQL-r1-7b-Q4"
+
+  # license: apache-2.0
+  - id: "arctic-text2sql-r1-7b-i1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Arctic-Text2SQL-R1-7B-i1-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "arctic-text2sql-r1-7b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/Arctic-Text2SQL-R1-7B-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "arctic-text2sql-r1-7b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Snowflake/Arctic-Text2SQL-R1-7B"
+
+
+  # license: mit
+  - id: "french-alpaca-phi-3-mini-4k-instruct-beta-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "mradermacher/French-Alpaca-Phi-3-mini-4k-instruct-beta-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+
+  # license: mit
+  - id: "phi-4-q5_k_m-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Imerth/phi-4-Q5_K_M-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+
+  # license: mit
+  - id: "phi4-mini"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "DepraAI/phi4-mini"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "philbert440-qwen3.8-27b-uncensored-cyber-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/philbert440-Qwen3.8-27B-Uncensored-Cyber-loom"
+
+  # license: apache-2.0
+  - id: "qwen4-35b-a3b-abliterated-uncensored-philadelphia-class"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "PhillyLabs/Qwen4-35B-A3B-ABLITERATED-UNCENSORED-PHILADELPHIA-CLASS"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "phi-4-mini-instruct-defender-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "ai-defense/phi-4-mini-instruct-defender-lora"
+
+
+  # license: mit
+  - id: "phi-3-mini-4k-instruct"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "mogebuyi/Phi-3-mini-4k-instruct"
+
+  # license: mit
+  - id: "bartowski-microsoft_phi-4-mini-instruct-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/bartowski-microsoft_Phi-4-mini-instruct-loom"
+
+  # license: mit
+  - id: "cognicore-phi-4-mini-3.8b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "S4MPL3BI4S/CogniCore-Phi-4-Mini-3.8B-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen3.5-4b-bitdraft-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "philippesic/Qwen3.5-4B-BitDraft-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "unsloth-phi-4-mini-instruct-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/unsloth-Phi-4-mini-instruct-loom"
+
+
+  # license: mit
+  - id: "phi-4-mini-instruct-amafloat"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "AmaLS367/Phi-4-mini-instruct-AmaFloat"
+
+  # license: apache-2.0
+  - id: "nonian-1.0-dflash2-4bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "philipjohnbasile/Nonian-1.0-DFlash2-4bit"
+
+
+# Added by scan_hf_models.pl (permissive licenses)
+  # license: mit
+  - id: "tracinginsights-tif1-lfm3-runs-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/tracinginsights-tif1-lfm3-runs-loom"
+
+  # license: mit
+  - id: "lfm3-1.7b-tokenizer-c"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "devansh0703/LFM3-1.7B-tokenizer-c"
+
+  # license: apache-2.0
+  - id: "eagle-spark-lfm3-1.7b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "JoaoZaokk/eagle-spark-lfm3-1.7b"
+
+  # license: mit
+  - id: "liquidai-lfm3-vl-2b-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/LiquidAI-LFM3-VL-2B-loom"
+
+  # license: mit
+  - id: "liquidai-lfm3-1.7b-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/LiquidAI-LFM3-1.7B-loom"
+
+  # license: mit
+  - id: "atomicchat-lfm3-1.7b-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/AtomicChat-LFM3-1.7B-loom"
+
+  # license: mit
+  - id: "atomicchat-lfm3-1.7b-uncensored-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/AtomicChat-LFM3-1.7B-Uncensored-loom"
+
+
+  # license: apache-2.0
+  - id: "fulldata-opd-agentic-qwen2.5-coder-1.5b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Thinking-Space/FullData-OPD-Agentic-Qwen2.5-Coder-1.5B"
+
+  # license: apache-2.0
+  - id: "oneshot-opd-agentic-qwen2.5-coder-1.5b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Thinking-Space/OneShot-OPD-Agentic-Qwen2.5-Coder-1.5B"
+
+  # license: mit
+  - id: "qwen-qwen2.5-coder-1.5b-instruct-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/Qwen-Qwen2.5-Coder-1.5B-Instruct-loom"
+
+  # license: mit
+  - id: "qwen-qwen2.5-coder-3b-instruct-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/Qwen-Qwen2.5-Coder-3B-Instruct-loom"
+
+  # license: mit
+  - id: "qwen-qwen2.5-coder-7b-instruct-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/Qwen-Qwen2.5-Coder-7B-Instruct-loom"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-go-fim-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Go-FIM-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-go-fim-mlx-4bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Go-FIM-MLX-4bit"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-go-fim-mlx-8bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Go-FIM-MLX-8bit"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-go-fim-bf16"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Go-FIM-BF16"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-go-fim-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Go-FIM-LoRA"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-instruct-gguf-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-spider-qlora-sft"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Fazzzal/qwen2.5-coder-1.5b-spider-qlora-sft"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-spider-sft-targeted-grpo"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Fazzzal/qwen2.5-coder-1.5b-spider-sft-targeted-grpo"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-train-once-anchored-bf16"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Hrushik-Hegde/qwen2.5-coder-1.5b-train-once-anchored-bf16"
+
+  # license: apache-2.0
+  - id: "qwen2.5_coder_14b_instruct_finetome_100k"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "aliRafik/Qwen2.5_Coder_14B_Instruct_FineTome_100k"
+
+  # license: mit
+  - id: "bartowski-qwen2.5-coder-7b-instruct-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/bartowski-Qwen2.5-Coder-7B-Instruct-loom"
+
+  # license: mit
+  - id: "bartowski-qwen2.5-coder-7b-instruct-abliterated-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/bartowski-Qwen2.5-Coder-7B-Instruct-abliterated-loom"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-sec-rlvr-nothink-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "SamJoshua/qwen2.5-coder-1.5b-sec-rlvr-nothink-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: mit
+  - id: "qwen-qwen2.5-coder-14b-instruct-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/Qwen-Qwen2.5-Coder-14B-Instruct-loom"
+
+  # license: apache-2.0
+  - id: "text-to-sql-qwen2.5-coder-1.5b-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "hucarpent/text-to-sql-qwen2.5-coder-1.5b-lora"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-32b-instruct-mxfp4"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "IteraCompute/Qwen2.5-Coder-32B-Instruct-MXFP4"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-32b-instruct-nvfp4-2"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "IteraCompute/Qwen2.5-Coder-32B-Instruct-NVFP4"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-instruct-gguf-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "1bit-MONSTER/Qwen2.5-Coder-1.5B-Instruct-GGUF-loom"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-go-fim-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Go-FIM-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-go-fim-mlx-4bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Go-FIM-MLX-4bit"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-go-fim-mlx-8bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Go-FIM-MLX-8bit"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-go-fim-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Go-FIM-LoRA"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-go-fim-bf16"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Go-FIM-BF16"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-0.5b-mbpp-grpo"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "codev9/qwen2.5-coder-0.5b-mbpp-grpo"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-markdown-fim-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Markdown-FIM-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-markdown-fim-mlx-4bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Markdown-FIM-MLX-4bit"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-markdown-fim-mlx-8bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Markdown-FIM-MLX-8bit"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-markdown-fim-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Markdown-FIM-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-markdown-fim-mlx-4bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Markdown-FIM-MLX-4bit"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-markdown-fim-mlx-8bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Markdown-FIM-MLX-8bit"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-7b-markdown-fim-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-7B-Markdown-FIM-LoRA"
+
+  # license: apache-2.0
+  - id: "qwen2.5-coder-1.5b-markdown-fim-lora"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenInline/Qwen2.5-Coder-1.5B-Markdown-FIM-LoRA"
+
+
+# Added by scan_hf_models.pl (permissive licenses)
+  # license: apache-2.0
+  - id: "gpt-oss-20b-int8-onw"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "ryugyosoft/gpt-oss-20b-int8-onw"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-onw"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "ryugyosoft/gpt-oss-20b-onw"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "bonsaiai/gpt-oss-20b"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "MikeM10/gpt-oss-120b-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-mxfp4-fp8"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "shardiolabs/gpt-oss-120b-MXFP4-FP8"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-mxfp4-fp8"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "shardiolabs/gpt-oss-20b-MXFP4-FP8"
+
+  # license: apache-2.0
+  - id: "confsft-gpt-oss-20b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "sudoparsa/ConfSFT-gpt-oss-20b"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-yejintuning13"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "cooler8/gpt-oss-120b-yejintuning13"
+
+  # license: mit
+  - id: "davidau-openai-gpt-oss-20b-abliterated-uncensored-neo-imatrix-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/DavidAU-OpenAi-GPT-oss-20b-abliterated-uncensored-NEO-Imatrix-loom"
+
+  # license: mit
+  - id: "lmstudio-community-gpt-oss-20b-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/lmstudio-community-gpt-oss-20b-loom"
+
+  # license: mit
+  - id: "unsloth-gpt-oss-20b-loom"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "loom-draft/unsloth-gpt-oss-20b-loom"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-qwencoin"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "staccs/gpt-oss-120b-Qwencoin"
+
+  # license: apache-2.0
+  - id: "smollm2-1.7b-distilled-gpt-oss-20b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Asukaa02/smollm2-1.7b-distilled-gpt-oss-20b"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-yejintuning12"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "cooler8/gpt-oss-120b-yejintuning12"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-3bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "scratchery/gpt-oss-120b-3bit"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-2bit"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "scratchery/gpt-oss-120b-2bit"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "machog/gpt-oss-120b"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "1bit-MONSTER/gpt-oss-20b-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-qb2"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "jerrywangTT/gpt-oss-20b-qb2"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-nvfp4-e5m3-autoround"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "intel-ai/gpt-oss-120b-NVFP4-E5M3-AutoRound"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-nvfp4-autoround"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "intel-ai/gpt-oss-120b-NVFP4-AutoRound"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-3"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "Ildar376/gpt-oss-20b"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-gguf-2"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "1bit-MONSTER/gpt-oss-120b-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-loomed-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "nbKPS/gpt-oss-120b-Loomed-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-loomed-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "nbKPS/gpt-oss-20b-Loomed-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-nf4-ov"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "OpenVINO/gpt-oss-20b-nf4-ov"
+
+  # license: apache-2.0
+  - id: "fraud-first-help-gpt-oss-20b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "ujj14kal/fraud-first-help-gpt-oss-20b"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-weight-space-programming"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "jstarks/gpt-oss-20b-Weight-Space-Programming"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "gpt-oss-120b-th-sec"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "neronain/gpt-oss-120b-th-sec"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "halo-gpt-oss-20b-distilled-public"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "talaviyabhavik/halo-gpt-oss-20b-distilled-public"
+
+  # license: apache-2.0
+  - id: "openai-gpt-oss-20b-claude-4.5-opus-heretic-uncensored-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Prometheus-Project/OpenAI-gpt-oss-20B-Claude-4.5-Opus-Heretic-Uncensored-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "openai-gpt-oss-20b-claude-4.5-opus-heretic-uncensored-i1-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "Prometheus-Project/OpenAI-gpt-oss-20B-Claude-4.5-Opus-Heretic-Uncensored-i1-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-4"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "ExclusiveMoviesOfficial/gpt-oss-20b"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-prismpandas-gguf"
+    tier: "sweetspot"
+    kind: "hf_gguf"
+    repo: "flintglass/GPT-OSS-20B-PrismPandas-GGUF"
+    default_quant: "(?i)(?:UD-Q4_K_XL|Q4_K_M).*\\.gguf$"
+    flags: "-ngl 99 -fa on"
+
+  # license: apache-2.0
+  - id: "policyforge-gptoss-20b-m1-3-harmony"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "shreku/policyforge-gptoss-20b-m1-3-harmony"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-prismpandas"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "flintglass/GPT-OSS-20B-PrismPandas"
+
+  # license: apache-2.0
+  - id: "my-gpt-oss-20b-2026-12-15"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "patrick2077/my-gpt-oss-20b-2026-12-15"
+
+  # license: apache-2.0
+  - id: "gpt-oss-20b-prismshell"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "flintglass/GPT-OSS-20B-PrismShell"
+
+  # license: apache-2.0
+  - id: "halo-form-gpt-oss-20b"
+    tier: "sweetspot"
+    kind: "hf_snapshot"
+    repo: "stevenkolawole/halo-form-gpt-oss-20b"
 

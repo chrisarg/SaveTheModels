@@ -5,5 +5,11 @@ venv/
 whisper.cpp/
 models/
 
+# Ignore temporary, intermediate files and local AI metadata
+*.tmp
+*.part
+*.lock
+*.json
+
 # Ignore perl tidy files
 *.tdy
